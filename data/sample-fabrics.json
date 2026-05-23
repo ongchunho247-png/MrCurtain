@@ -1,0 +1,88 @@
+[
+  {
+    "fabric_code": "MC-LINEN-001",
+    "supplier_code": "AC-SAMPLE-001",
+    "supplier": "Acacia",
+    "brand": "FibreGuard",
+    "collection": "Natural Living",
+    "pattern_name": "Soft Linen",
+    "color_code": "01",
+    "color_name": "Warm Greige",
+    "color_family": "Greige",
+    "tone": "Warm Neutral",
+    "surface": "Linen look",
+    "main_use": "Rèm vải",
+    "secondary_uses": [
+      "Đầu giường",
+      "Cushion"
+    ],
+    "design_styles": [
+      "Japandi",
+      "Modern",
+      "Natural"
+    ],
+    "spatial_feels": [
+      "Ấm và mềm",
+      "Tự nhiên",
+      "Sạch và nhẹ"
+    ],
+    "suitable_spaces": [
+      "Căn hộ",
+      "Villa",
+      "Phòng ngủ"
+    ],
+    "highlight_level": "Nền trung tính",
+    "composition": "Polyester / Linen blend",
+    "width_cm": 280,
+    "weight_gsm": 420,
+    "features": [
+      "Dim-out",
+      "Easy clean"
+    ],
+    "price_tier": "Premium",
+    "sample_status": "available",
+    "stock_status": "check_before_order",
+    "designer_note": "Phù hợp không gian Japandi hoặc Modern Warm, dùng làm nền mềm cho gỗ sáng và đá be.",
+    "production_note": "Kiểm tra lot màu trước khi đặt số lượng lớn."
+  },
+  {
+    "fabric_code": "MC-SHEER-001",
+    "supplier_code": "MR-SHEER-001",
+    "supplier": "MrCurtain",
+    "brand": "MrCurtain",
+    "collection": "Soft Light",
+    "pattern_name": "Fine Sheer",
+    "color_code": "OW",
+    "color_name": "Off White",
+    "color_family": "Off-white",
+    "tone": "Neutral",
+    "surface": "Sheer",
+    "main_use": "Rèm voan",
+    "secondary_uses": [],
+    "design_styles": [
+      "Modern",
+      "Minimal",
+      "Resort"
+    ],
+    "spatial_feels": [
+      "Sáng và thoáng",
+      "Sạch và nhẹ"
+    ],
+    "suitable_spaces": [
+      "Phòng khách",
+      "Villa",
+      "Khách sạn"
+    ],
+    "highlight_level": "Nền trung tính",
+    "composition": "Polyester",
+    "width_cm": 300,
+    "weight_gsm": 95,
+    "features": [
+      "Sheer"
+    ],
+    "price_tier": "Basic+",
+    "sample_status": "available",
+    "stock_status": "available",
+    "designer_note": "Tạo lớp ánh sáng mềm, phù hợp phối cùng rèm chính tone warm neutral."
+  }
+]
