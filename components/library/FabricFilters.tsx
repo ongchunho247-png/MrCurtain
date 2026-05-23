@@ -14,10 +14,9 @@ type FilterGroup = {
 const FILTER_GROUPS: FilterGroup[] = [
   { key: 'collection', label: 'Collection' },
   { key: 'main_use', label: 'Ứng dụng' },
-  { key: 'design_styles', label: 'Phong cách thiết kế' },
-  { key: 'spatial_feels', label: 'Cảm giác không gian' },
-  { key: 'color_family', label: 'Tông màu' },
+  { key: 'color_family', label: 'Nhóm màu' },
   { key: 'surface', label: 'Bề mặt' },
+  { key: 'design_styles', label: 'Phong cách thiết kế' },
   { key: 'features', label: 'Tính năng' },
   { key: 'price_tier', label: 'Phân khúc' },
   { key: 'sample_status', label: 'Tình trạng mẫu' },

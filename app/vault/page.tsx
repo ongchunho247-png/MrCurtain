@@ -21,47 +21,53 @@ export default function VaultPage() {
                 <h1 className="text-xl font-semibold tracking-tight">Material Vault</h1>
               </div>
             </div>
-            <Link
-              href="/vault/new-from-supplier-label"
-              className="flex items-center gap-2 rounded-full bg-stone-50 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors"
-            >
-              <PlusIcon />
-              Nhập từ nhãn NCC
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/vault/new"
+                className="flex items-center gap-2 rounded-full border border-stone-700 px-4 py-2 text-sm font-medium text-stone-300 hover:border-stone-500 hover:text-white transition-colors"
+              >
+                <PlusIcon />
+                Tạo thủ công
+              </Link>
+              <Link
+                href="/vault/new-from-supplier-label"
+                className="flex items-center gap-2 rounded-full bg-stone-50 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors"
+              >
+                <ScanIcon />
+                Nhập từ nhãn NCC
+              </Link>
+            </div>
           </div>
         </div>
       </div>
 
       <div className="mx-auto max-w-screen-xl px-8 py-8 space-y-8">
         {/* Stats row */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <StatCard label="Tổng vật liệu" value={stats.total} color="stone" />
-          <StatCard label="Chờ duyệt" value={stats.needReview} color="amber" />
-          <StatCard label="Đã duyệt" value={stats.approved} color="emerald" />
-          <StatCard label="Đã publish" value={stats.published} color="sky" />
-          <StatCard label="Ảnh đầy đủ (3/3)" value={stats.fullyApproved} color="violet" />
+          <StatCard label="Đang hiển thị" value={stats.published} color="emerald" />
+          <StatCard label="Nháp" value={stats.draft} color="amber" />
+          <StatCard label="Thiếu ảnh chuẩn" value={stats.missingImages} color="red" />
         </div>
 
         {/* Module nav */}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-3">
           <ModuleCard
             href="/vault/materials"
             title="Quản lý vật liệu"
-            desc="Danh sách vật liệu trong Vault, trạng thái bộ ảnh, workflow duyệt và publish."
-            badge={stats.needReview > 0 ? `${stats.needReview} chờ duyệt` : undefined}
-            badgeColor="amber"
+            desc="Danh sách vật liệu, trạng thái bộ ảnh, bật/tắt hiển thị trong Library."
             icon={<FabricIcon />}
           />
           <ModuleCard
             href="/vault/assets"
             title="Quản lý ảnh chuẩn"
-            desc="Xem và duyệt bộ 3 ảnh AI (application, flat scale, macro texture) theo vật liệu."
+            desc="Upload và quản lý bộ 3 ảnh chuẩn: application, flat scale, macro texture."
             icon={<ImageIcon />}
           />
           <ModuleCard
             href="/vault/new-from-supplier-label"
             title="Nhập từ nhãn NCC"
-            desc="Chụp nhãn NCC → OCR draft → chuẩn hóa mã → upload ảnh gốc → tạo 3 ảnh chuẩn AI."
+            desc="Chụp nhãn NCC → trích thông tin → tạo mã nội bộ → upload ảnh → lưu vào Vault."
             highlight
             icon={<ScanIcon />}
           />
@@ -100,8 +106,8 @@ export default function VaultPage() {
                         </p>
                         <p className="text-xs text-stone-500 mt-0.5">
                           {material.draft_color_name ?? '—'}
-                          {material.fabric_code && (
-                            <span className="ml-2 font-mono text-stone-600">{material.fabric_code}</span>
+                          {material.internal_code && (
+                            <span className="ml-2 font-mono text-stone-600">{material.internal_code}</span>
                           )}
                         </p>
                       </td>
@@ -114,7 +120,7 @@ export default function VaultPage() {
                         <StatusBadge status={material.status} />
                       </td>
                       <td className="px-4 py-3">
-                        <ImageSetBadge count={imageStatus.approved_count} />
+                        <ImageSetBadge count={imageStatus.selected_count} />
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Link
@@ -150,14 +156,14 @@ function StatCard({
 }: {
   label: string;
   value: number;
-  color: 'stone' | 'amber' | 'emerald' | 'sky' | 'violet';
+  color: 'stone' | 'amber' | 'emerald' | 'sky' | 'red';
 }) {
   const colorMap = {
     stone: 'text-stone-100',
     amber: 'text-amber-400',
     emerald: 'text-emerald-400',
     sky: 'text-sky-400',
-    violet: 'text-violet-400',
+    red: 'text-red-400',
   };
   return (
     <div className="rounded-2xl border border-stone-800 bg-stone-900 p-4">
@@ -168,13 +174,11 @@ function StatCard({
 }
 
 function ModuleCard({
-  href, title, desc, badge, badgeColor, icon, highlight,
+  href, title, desc, icon, highlight,
 }: {
   href: string;
   title: string;
   desc: string;
-  badge?: string;
-  badgeColor?: 'amber';
   icon: React.ReactNode;
   highlight?: boolean;
 }) {
@@ -188,21 +192,12 @@ function ModuleCard({
           : 'border-stone-800 bg-stone-900 hover:border-stone-700',
       ].join(' ')}
     >
-      <div className="flex items-start justify-between gap-2 mb-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-800 text-stone-400 group-hover:text-stone-200 transition-colors">
-          {icon}
-        </div>
-        {badge && (
-          <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
-            {badge}
-          </span>
-        )}
+      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-800 text-stone-400 group-hover:text-stone-200 transition-colors mb-3">
+        {icon}
       </div>
       <h3 className="text-sm font-semibold text-stone-100">{title}</h3>
       <p className="mt-1.5 text-xs text-stone-500 leading-relaxed">{desc}</p>
-      <p className="mt-3 text-[10px] text-stone-600 group-hover:text-stone-400 transition-colors">
-        Mở →
-      </p>
+      <p className="mt-3 text-[10px] text-stone-600 group-hover:text-stone-400 transition-colors">Mở →</p>
     </Link>
   );
 }
@@ -210,17 +205,13 @@ function ModuleCard({
 export function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
     draft: 'bg-stone-700 text-stone-300',
-    need_review: 'bg-amber-400/15 text-amber-400',
-    approved: 'bg-emerald-400/15 text-emerald-400',
-    published: 'bg-sky-400/15 text-sky-400',
-    archived: 'bg-stone-700/50 text-stone-500',
+    published: 'bg-emerald-400/15 text-emerald-400',
+    hidden: 'bg-stone-700/50 text-stone-500',
   };
   const label: Record<string, string> = {
-    draft: 'Draft',
-    need_review: 'Chờ duyệt',
-    approved: 'Đã duyệt',
-    published: 'Published',
-    archived: 'Archived',
+    draft: 'Nháp',
+    published: 'Đang hiển thị',
+    hidden: 'Đã ẩn',
   };
   return (
     <span className={['rounded-full px-2 py-0.5 text-[10px] font-medium', map[status] ?? 'bg-stone-800 text-stone-400'].join(' ')}>
@@ -286,9 +277,9 @@ function ImageIcon() {
 
 function ScanIcon() {
   return (
-    <svg className="w-5 h-5" viewBox="0 0 20 20" fill="none">
-      <path d="M3 7V4a1 1 0 0 1 1-1h3M13 3h3a1 1 0 0 1 1 1v3M17 13v3a1 1 0 0 1-1 1h-3M7 17H4a1 1 0 0 1-1-1v-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-      <path d="M3 10h14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
+      <path d="M3 6V4a1 1 0 0 1 1-1h2M10 3h2a1 1 0 0 1 1 1v2M13 10v2a1 1 0 0 1-1 1h-2M6 13H4a1 1 0 0 1-1-1v-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M2 8h12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }

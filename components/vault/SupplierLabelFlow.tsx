@@ -1,41 +1,44 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
-import { EMPTY_OCR_DRAFT, MOCK_OCR_RESULT, APPLICATION_OPTIONS } from '@/lib/vault-data';
+import { useRef, useState } from 'react';
+import {
+  EMPTY_OCR_DRAFT, MOCK_OCR_RESULT, APPLICATION_OPTIONS,
+  LOCATION_CODES, COLOR_GROUPS, MOCK_VAULT_MATERIALS, generateInternalCode,
+} from '@/lib/vault-data';
 import type { OcrDraftResult } from '@/lib/vault-data';
 import type { GeneratedAssetType, GenerationStatus } from '@/types/fabric';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type FlowStep =
-  | 'label_upload'    // Step 1: Upload nhãn NCC
-  | 'label_scanning'  // Đang chạy mock OCR
-  | 'draft_review'    // Step 2: Xem lại + chỉnh dữ liệu NCC
-  | 'code_mapping'    // Step 3: Đặt mã nội bộ MrCurtain
-  | 'source_upload'   // Step 4: Upload ảnh vật liệu gốc
-  | 'ai_generation'   // Step 5: Tạo 3 ảnh chuẩn / upload thủ công
-  | 'done';           // Step 6: Lưu vào Vault
+  | 'label_upload'
+  | 'label_scanning'
+  | 'draft_review'
+  | 'code_mapping'
+  | 'source_upload'
+  | 'ai_generation'
+  | 'done';
 
+// Trạng thái nội bộ của từng slot ảnh — khớp với GenerationStatus mới
 type AssetSlotState = {
-  status: GenerationStatus;
-  previewUrl?: string;           // object URL từ upload hoặc mock AI
+  status: GenerationStatus | 'generating'; // 'generating' chỉ dùng trong UI
+  previewUrl?: string;
   uploadSource?: 'ai' | 'manual';
-  previewColor: string;          // fallback gradient khi chưa có ảnh
+  previewColor: string;
   version: number;
-  isApproved: boolean;
 };
 
 type AssetSlots = Record<GeneratedAssetType, AssetSlotState>;
 
 const INITIAL_SLOTS: AssetSlots = {
-  application_image:   { status: 'not_generated', previewColor: '#C8B8A2', version: 1, isApproved: false },
-  flat_scale_image:    { status: 'not_generated', previewColor: '#D4C9B8', version: 1, isApproved: false },
-  macro_texture_image: { status: 'not_generated', previewColor: '#B8A898', version: 1, isApproved: false },
+  application_image:   { status: 'missing', previewColor: '#C8B8A2', version: 1 },
+  flat_scale_image:    { status: 'missing', previewColor: '#D4C9B8', version: 1 },
+  macro_texture_image: { status: 'missing', previewColor: '#B8A898', version: 1 },
 };
 
 const ASSET_LABELS: Record<GeneratedAssetType, { title: string; desc: string }> = {
-  application_image:   { title: 'Application Image',  desc: 'Minh họa thành phẩm trong không gian' },
-  flat_scale_image:    { title: 'Flat Scale Image',    desc: 'Chụp phẳng có thước — tỷ lệ pattern' },
+  application_image:   { title: 'Application Image',  desc: 'Minh họa thành phẩm trong không gian (rèm, sofa, đầu giường…)' },
+  flat_scale_image:    { title: 'Flat Scale Image',    desc: 'Chụp phẳng có thước — cảm nhận tỷ lệ, pattern repeat' },
   macro_texture_image: { title: 'Macro Texture',       desc: 'Ảnh cận bề mặt sợi — dùng cho Visual Search' },
 };
 
@@ -51,22 +54,26 @@ export function SupplierLabelFlow() {
   const [step, setStep] = useState<FlowStep>('label_upload');
   const [labelPreviewUrl, setLabelPreviewUrl] = useState<string | null>(null);
   const [sourcePreviewUrl, setSourcePreviewUrl] = useState<string | null>(null);
-
-  // OCR draft — rỗng cho đến khi user bấm "Tạo bản nháp từ ảnh"
   const [ocrDraft, setOcrDraft] = useState<OcrDraftResult>(EMPTY_OCR_DRAFT);
 
-  // Mã nội bộ — điền ở Step 3
-  const [internalCode, setInternalCode] = useState('');
+  // Mã nội bộ — Step 3
+  const [locationCode, setLocationCode] = useState('');
+  const [colorGroup, setColorGroup] = useState('');
   const [internalPatternName, setInternalPatternName] = useState('');
+  const [colorName, setColorName] = useState('');
 
-  const [selectedApplication, setSelectedApplication] = useState<string>('');
+  // Derived internal code preview
+  const internalCodePreview =
+    locationCode && colorGroup
+      ? generateInternalCode(locationCode, colorGroup, MOCK_VAULT_MATERIALS)
+      : '';
+
+  const [selectedApplication, setSelectedApplication] = useState('');
   const [slots, setSlots] = useState<AssetSlots>(INITIAL_SLOTS);
   const [generatingAll, setGeneratingAll] = useState(false);
 
   const labelInputRef = useRef<HTMLInputElement>(null);
   const sourceInputRef = useRef<HTMLInputElement>(null);
-
-  // Một hidden file input riêng cho mỗi asset slot
   const slotInputRefs = useRef<Record<GeneratedAssetType, HTMLInputElement | null>>({
     application_image: null,
     flat_scale_image: null,
@@ -102,33 +109,25 @@ export function SupplierLabelFlow() {
     }));
   }
 
-  // Upload thủ công vào từng slot — tạo object URL và set status manually_uploaded
+  // Upload thủ công vào slot → status 'uploaded', preview ngay bằng object URL
   function handleManualUpload(type: GeneratedAssetType, file: File) {
     if (!file.type.startsWith('image/')) return;
     const url = URL.createObjectURL(file);
     setSlots((prev) => ({
       ...prev,
-      [type]: {
-        ...prev[type],
-        status: 'manually_uploaded' as GenerationStatus,
-        previewUrl: url,
-        uploadSource: 'manual',
-        isApproved: false,
-      },
+      [type]: { ...prev[type], status: 'uploaded' as GenerationStatus, previewUrl: url, uploadSource: 'manual' },
     }));
   }
 
-  // Mock AI generation — dùng sourcePreviewUrl làm placeholder "result"
+  // Mock AI generation — dùng sourcePreviewUrl làm placeholder
   function handleGenerateAll() {
     if (!sourcePreviewUrl) return;
-    const srcUrl = sourcePreviewUrl; // capture trước setTimeout
+    const srcUrl = sourcePreviewUrl;
     setGeneratingAll(true);
     const types: GeneratedAssetType[] = ['application_image', 'flat_scale_image', 'macro_texture_image'];
     setSlots((prev) => {
       const next = { ...prev };
-      for (const t of types) {
-        next[t] = { ...next[t], status: 'generating', isApproved: false, previewUrl: undefined };
-      }
+      for (const t of types) next[t] = { ...next[t], status: 'generating', previewUrl: undefined };
       return next;
     });
     const delays: Record<GeneratedAssetType, number> = {
@@ -138,36 +137,23 @@ export function SupplierLabelFlow() {
       setTimeout(() => {
         setSlots((prev) => ({
           ...prev,
-          [t]: {
-            ...prev[t],
-            status: 'pending_review' as GenerationStatus,
-            previewUrl: srcUrl,
-            uploadSource: 'ai',
-          },
+          [t]: { ...prev[t], status: 'generated_mock' as GenerationStatus, previewUrl: srcUrl, uploadSource: 'ai' },
         }));
         if (t === 'macro_texture_image') setGeneratingAll(false);
       }, delays[t]);
     }
   }
 
-  // Tạo lại — mock delay rồi về pending_review với version + 1
+  // Tạo lại mock cho 1 slot
   function handleRegenerate(type: GeneratedAssetType) {
     const srcUrl = sourcePreviewUrl;
-    setSlots((prev) => ({
-      ...prev,
-      [type]: {
-        ...prev[type],
-        status: 'generating',
-        isApproved: false,
-        previewUrl: undefined,
-      },
-    }));
+    setSlots((prev) => ({ ...prev, [type]: { ...prev[type], status: 'generating', previewUrl: undefined } }));
     setTimeout(() => {
       setSlots((prev) => ({
         ...prev,
         [type]: {
           ...prev[type],
-          status: 'pending_review' as GenerationStatus,
+          status: 'generated_mock' as GenerationStatus,
           previewUrl: srcUrl ?? undefined,
           uploadSource: 'ai',
           version: prev[type].version + 1,
@@ -176,23 +162,9 @@ export function SupplierLabelFlow() {
     }, 2000);
   }
 
-  function handleApprove(type: GeneratedAssetType) {
-    setSlots((prev) => ({
-      ...prev,
-      [type]: { ...prev[type], status: 'approved', isApproved: true },
-    }));
-  }
-
-  // Bỏ duyệt → về pending_review (không phải generated)
-  function handleUnapprove(type: GeneratedAssetType) {
-    setSlots((prev) => ({
-      ...prev,
-      [type]: {
-        ...prev[type],
-        status: 'pending_review' as GenerationStatus,
-        isApproved: false,
-      },
-    }));
+  // "Dùng ảnh này" → selected
+  function handleSelect(type: GeneratedAssetType) {
+    setSlots((prev) => ({ ...prev, [type]: { ...prev[type], status: 'selected' as GenerationStatus } }));
   }
 
   function resetFlow() {
@@ -200,21 +172,18 @@ export function SupplierLabelFlow() {
     setLabelPreviewUrl(null);
     setSourcePreviewUrl(null);
     setOcrDraft(EMPTY_OCR_DRAFT);
-    setInternalCode('');
+    setLocationCode('');
+    setColorGroup('');
     setInternalPatternName('');
+    setColorName('');
     setSelectedApplication('');
     setSlots(INITIAL_SLOTS);
   }
 
   // ── Derived ───────────────────────────────────────────────────────────────────
 
-  const approvedCount = Object.values(slots).filter((s) => s.isApproved).length;
-  const allReady = Object.values(slots).every(
-    (s) =>
-      s.status === 'pending_review' ||
-      s.status === 'manually_uploaded' ||
-      s.status === 'approved',
-  );
+  const selectedCount = Object.values(slots).filter((s) => s.status === 'selected').length;
+  const canSave = selectedCount >= 1;
 
   // ── Render ────────────────────────────────────────────────────────────────────
 
@@ -225,11 +194,8 @@ export function SupplierLabelFlow() {
       {/* ── Step 1: Upload nhãn NCC ─────────────────────────────────────────── */}
       {(step === 'label_upload' || step === 'label_scanning') && (
         <div className="rounded-2xl border border-stone-800 bg-stone-900 p-6">
-          <SectionHeader
-            number={1}
-            title="Quét / chụp nhãn NCC"
-            desc="Upload ảnh nhãn vải từ nhà cung cấp. Sau khi upload, bấm để tạo bản nháp OCR."
-          />
+          <SectionHeader number={1} title="Quét / chụp nhãn NCC"
+            desc="Upload ảnh nhãn vải từ nhà cung cấp. Sau khi upload, bấm để trích thông tin." />
 
           {step === 'label_scanning' ? (
             <div className="flex flex-col items-center gap-4 py-10">
@@ -252,60 +218,35 @@ export function SupplierLabelFlow() {
                 <p className="text-sm font-medium text-stone-300">Ảnh nhãn đã chọn</p>
                 <p className="text-xs text-stone-500 mt-1 leading-relaxed">
                   Kiểm tra ảnh rõ nét và đủ thông tin nhãn trước khi tạo bản nháp.
-                  Hệ thống sẽ đọc và điền sẵn dữ liệu — bạn có thể chỉnh lại ở bước tiếp theo.
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <button
-                    onClick={handleStartScan}
-                    className="flex items-center gap-2 rounded-full bg-stone-100 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors"
-                  >
+                  <button onClick={handleStartScan}
+                    className="flex items-center gap-2 rounded-full bg-stone-100 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors">
                     <ScanIcon size="sm" />
                     Tạo bản nháp từ ảnh
                   </button>
-                  <button
-                    onClick={() => {
-                      setLabelPreviewUrl(null);
-                      if (labelInputRef.current) labelInputRef.current.value = '';
-                    }}
-                    className="rounded-full border border-stone-700 px-4 py-2 text-sm text-stone-500 hover:border-stone-500 hover:text-stone-300 transition-colors"
-                  >
+                  <button onClick={() => { setLabelPreviewUrl(null); if (labelInputRef.current) labelInputRef.current.value = ''; }}
+                    className="rounded-full border border-stone-700 px-4 py-2 text-sm text-stone-500 hover:border-stone-500 hover:text-stone-300 transition-colors">
                     Chọn ảnh khác
                   </button>
                 </div>
               </div>
             </div>
           ) : (
-            <DropZone
-              onFile={handleLabelFile}
-              inputRef={labelInputRef}
-              accept="image/*"
+            <DropZone onFile={handleLabelFile} inputRef={labelInputRef} accept="image/*"
               hint="Kéo thả hoặc click để upload ảnh nhãn NCC"
-              subhint="JPG, PNG hoặc chụp trực tiếp từ camera"
-            />
+              subhint="JPG, PNG hoặc chụp trực tiếp từ camera" />
           )}
-
-          <input
-            ref={labelInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleLabelFile(f);
-            }}
-          />
+          <input ref={labelInputRef} type="file" accept="image/*" capture="environment" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleLabelFile(f); }} />
         </div>
       )}
 
       {/* ── Step 2: Draft review ─────────────────────────────────────────────── */}
       {step === 'draft_review' && (
         <div className="rounded-2xl border border-stone-800 bg-stone-900 p-6">
-          <SectionHeader
-            number={2}
-            title="Xem lại thông tin từ nhãn NCC"
-            desc="Dữ liệu bên dưới đọc từ nhãn NCC. Kiểm tra và chỉnh sửa trước khi sang bước tiếp theo."
-          />
+          <SectionHeader number={2} title="Xem lại thông tin từ nhãn NCC"
+            desc="Dữ liệu đọc từ nhãn NCC. Kiểm tra và chỉnh sửa trước khi sang bước tiếp theo. Mã nội bộ sẽ tạo ở bước sau." />
 
           <div className="mb-5 flex items-start gap-3 rounded-xl border border-amber-800/50 bg-amber-900/15 px-4 py-3">
             <svg className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" viewBox="0 0 16 16" fill="none">
@@ -313,33 +254,26 @@ export function SupplierLabelFlow() {
               <path d="M8 7v3M8 11.5v.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
             </svg>
             <p className="text-xs text-amber-400 leading-relaxed">
-              <span className="font-semibold">Dữ liệu OCR đang là bản mô phỏng.</span>{' '}
-              Vui lòng kiểm tra và chỉnh sửa toàn bộ các trường bên dưới trước khi lưu.
-              Mã nội bộ MrCurtain sẽ được đặt ở bước tiếp theo — không nhập ở đây.
+              <span className="font-semibold">Dữ liệu đang là bản mô phỏng.</span>{' '}
+              Vui lòng kiểm tra và chỉnh sửa các trường bên dưới. Đây là dữ liệu gốc NCC — giữ nguyên chính xác.
             </p>
           </div>
 
-          {labelPreviewUrl && (
-            <div className="mb-5 flex items-start gap-3 rounded-xl border border-stone-800 bg-stone-950/50 p-3">
-              <div className="h-14 w-14 rounded-lg overflow-hidden border border-stone-700 shrink-0">
-                <img src={labelPreviewUrl} alt="Nhãn" className="w-full h-full object-cover" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-1">Raw OCR text (chưa xử lý)</p>
-                <p className="text-xs text-stone-600 font-mono leading-relaxed break-all">
-                  A15-28 Design Linen Curtain 30%Linen 70%PES W:320cm/126&quot; 350g/m² LF:3-4 Martindale:20000 WP:Grade4-6 Blackout100% SunZero
-                </p>
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-5">
+          <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <DraftField label="Supplier Code (Mã NCC)" value={ocrDraft.supplier_code} onChange={(v) => setOcrDraft((d) => ({ ...d, supplier_code: v }))} mono />
-              <DraftField label="Supplier Collection" value={ocrDraft.supplier_collection} onChange={(v) => setOcrDraft((d) => ({ ...d, supplier_collection: v }))} mono />
+              <DraftField label="Nhà cung cấp (Supplier Name)" value={ocrDraft.supplier_name}
+                onChange={(v) => setOcrDraft((d) => ({ ...d, supplier_name: v }))} />
+              <DraftField label="Mã NCC (Supplier Code)" value={ocrDraft.supplier_code}
+                onChange={(v) => setOcrDraft((d) => ({ ...d, supplier_code: v }))} mono />
             </div>
-            <DraftField label="Supplier Material Name (tên mẫu trên nhãn NCC)" value={ocrDraft.supplier_material_name} onChange={(v) => setOcrDraft((d) => ({ ...d, supplier_material_name: v }))} />
-            <DraftField label="Composition (thành phần sợi)" value={ocrDraft.composition} onChange={(v) => setOcrDraft((d) => ({ ...d, composition: v }))} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <DraftField label="Collection NCC" value={ocrDraft.supplier_collection}
+                onChange={(v) => setOcrDraft((d) => ({ ...d, supplier_collection: v }))} />
+              <DraftField label="Tên vật liệu NCC" value={ocrDraft.supplier_material_name}
+                onChange={(v) => setOcrDraft((d) => ({ ...d, supplier_material_name: v }))} />
+            </div>
+            <DraftField label="Composition (thành phần sợi)" value={ocrDraft.composition}
+              onChange={(v) => setOcrDraft((d) => ({ ...d, composition: v }))} />
             <div className="grid gap-4 sm:grid-cols-3">
               <DraftField label="Khổ vải (cm)" value={ocrDraft.width_cm} onChange={(v) => setOcrDraft((d) => ({ ...d, width_cm: v }))} />
               <DraftField label="Khổ vải (inch)" value={ocrDraft.width_inch} onChange={(v) => setOcrDraft((d) => ({ ...d, width_inch: v }))} />
@@ -349,510 +283,389 @@ export function SupplierLabelFlow() {
               <DraftField label="Light Fastness" value={ocrDraft.light_fastness} onChange={(v) => setOcrDraft((d) => ({ ...d, light_fastness: v }))} />
               <DraftField label="Martindale" value={ocrDraft.martindale} onChange={(v) => setOcrDraft((d) => ({ ...d, martindale: v }))} />
               <DraftField label="Waterproof Grade" value={ocrDraft.waterproof} onChange={(v) => setOcrDraft((d) => ({ ...d, waterproof: v }))} />
-              <DraftField label="Usage (vd: Blackout 100%)" value={ocrDraft.usage} onChange={(v) => setOcrDraft((d) => ({ ...d, usage: v }))} />
+              <DraftField label="Usage" value={ocrDraft.usage} onChange={(v) => setOcrDraft((d) => ({ ...d, usage: v }))} />
             </div>
-            <DraftField label="Characteristic (đặc tính nổi bật từ nhãn)" value={ocrDraft.characteristic} onChange={(v) => setOcrDraft((d) => ({ ...d, characteristic: v }))} />
-
             <div>
-              <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-2">Features (đặc tính sản phẩm)</p>
+              <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-2">Features</p>
               <div className="flex flex-wrap gap-2 mb-2">
                 {COMMON_FEATURES.map((feat) => {
                   const active = ocrDraft.features.includes(feat);
                   return (
-                    <button
-                      key={feat}
-                      onClick={() => toggleFeature(feat)}
-                      className={[
-                        'rounded-full border px-3 py-1 text-xs transition-colors',
-                        active
-                          ? 'border-stone-400 bg-stone-200 text-stone-900'
-                          : 'border-stone-700 text-stone-500 hover:border-stone-500 hover:text-stone-300',
-                      ].join(' ')}
-                    >
+                    <button key={feat} onClick={() => toggleFeature(feat)}
+                      className={['rounded-full border px-3 py-1 text-xs transition-colors',
+                        active ? 'border-stone-400 bg-stone-200 text-stone-900' : 'border-stone-700 text-stone-500 hover:border-stone-500 hover:text-stone-300',
+                      ].join(' ')}>
                       {active ? '✓ ' : ''}{feat}
                     </button>
                   );
                 })}
               </div>
-              {ocrDraft.features.length > 0 && (
-                <p className="text-[10px] text-stone-600">Đã chọn: {ocrDraft.features.join(', ')}</p>
-              )}
             </div>
           </div>
 
           <div className="mt-6 flex items-center justify-between">
-            <button onClick={() => setStep('label_upload')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">
-              ← Quay lại
-            </button>
-            <button
-              onClick={() => setStep('code_mapping')}
-              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors"
-            >
+            <button onClick={() => setStep('label_upload')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">← Quay lại</button>
+            <button onClick={() => setStep('code_mapping')}
+              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors">
               Xác nhận thông tin NCC →
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 3: Mã nội bộ MrCurtain ─────────────────────────────────────── */}
+      {/* ── Step 3: Tạo mã nội bộ MrCurtain ─────────────────────────────────── */}
       {step === 'code_mapping' && (
         <div className="rounded-2xl border border-stone-800 bg-stone-900 p-6">
-          <SectionHeader
-            number={3}
-            title="Chuẩn hóa mã nội bộ MrCurtain"
-            desc="Đặt mã fabric nội bộ và tên mẫu theo quy ước MrCurtain. Tách biệt hoàn toàn với mã NCC."
-          />
+          <SectionHeader number={3} title="Tạo mã nội bộ MrCurtain"
+            desc="Chọn địa danh và nhóm màu. Hệ thống tự sinh mã theo quy ước MC-[LOCATION]-[COLOR_GROUP][NN]." />
 
-          <div className="mt-4 mb-5 rounded-xl border border-stone-800 bg-stone-950/50 p-4">
-            <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-3">Dữ liệu NCC đã xác nhận (chỉ đọc)</p>
+          {/* Confirmed NCC data */}
+          <div className="mb-5 rounded-xl border border-stone-800 bg-stone-950/50 p-4">
+            <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-3">Dữ liệu NCC đã xác nhận</p>
             <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
-              <span className="text-stone-600">Supplier Code:</span>
+              <span className="text-stone-600">Nhà cung cấp:</span>
+              <span className="text-stone-300">{ocrDraft.supplier_name || '—'}</span>
+              <span className="text-stone-600">Mã NCC:</span>
               <span className="font-mono text-stone-300">{ocrDraft.supplier_code || '—'}</span>
-              <span className="text-stone-600">Supplier Collection:</span>
-              <span className="font-mono text-stone-300">{ocrDraft.supplier_collection || '—'}</span>
-              <span className="text-stone-600">Material Name (NCC):</span>
+              <span className="text-stone-600">Collection NCC:</span>
+              <span className="text-stone-300">{ocrDraft.supplier_collection || '—'}</span>
+              <span className="text-stone-600">Tên vật liệu NCC:</span>
               <span className="text-stone-300">{ocrDraft.supplier_material_name || '—'}</span>
               <span className="text-stone-600">Composition:</span>
               <span className="text-stone-300">{ocrDraft.composition || '—'}</span>
-              <span className="text-stone-600">Khổ / Trọng lượng:</span>
-              <span className="text-stone-300">
-                {ocrDraft.width_cm ? `${ocrDraft.width_cm} cm` : '—'}
-                {ocrDraft.weight_gsm ? ` · ${ocrDraft.weight_gsm} g/m²` : ''}
-              </span>
-              {ocrDraft.features.length > 0 && (
-                <>
-                  <span className="text-stone-600">Features:</span>
-                  <span className="text-stone-300">{ocrDraft.features.join(', ')}</span>
-                </>
-              )}
             </div>
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-5">
+            {/* Tên mẫu nội bộ */}
             <div>
               <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-1.5 block">
-                Mã nội bộ MrCurtain (Fabric Code) <span className="text-red-500">*</span>
+                Tên mẫu nội bộ MrCurtain <span className="text-red-500">*</span>
               </label>
-              <input
-                type="text"
-                value={internalCode}
-                onChange={(e) => setInternalCode(e.target.value.toUpperCase())}
-                placeholder="VD: MC-LN-008-01"
-                className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 font-mono text-sm text-stone-100 placeholder:text-stone-700 focus:border-stone-500 focus:outline-none transition-colors"
-              />
-              <p className="mt-1.5 text-xs text-stone-600">Quy ước: MC-[LN/SH/VT/CN/JQ/TX]-[số family]-[số variant]</p>
-            </div>
-
-            <div>
-              <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-1.5 block">
-                Tên mẫu nội bộ MrCurtain (Pattern Name) <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={internalPatternName}
+              <input type="text" value={internalPatternName}
                 onChange={(e) => setInternalPatternName(e.target.value)}
                 placeholder="VD: Baltic Linen"
-                className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 text-sm text-stone-100 placeholder:text-stone-700 focus:border-stone-500 focus:outline-none transition-colors"
-              />
-              <p className="mt-1.5 text-xs text-stone-600">
-                Tên này sẽ hiển thị trong Library — đặt theo ngôn ngữ nội bộ MrCurtain.
-              </p>
+                className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 text-sm text-stone-100 placeholder:text-stone-700 focus:border-stone-500 focus:outline-none transition-colors" />
+              <p className="mt-1 text-xs text-stone-600">Tên này hiển thị trong Library — đặt theo ngôn ngữ MrCurtain.</p>
             </div>
 
+            {/* Tên màu */}
             <div>
               <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-1.5 block">
-                Gắn vào family hiện có (tuỳ chọn)
+                Tên màu nội bộ <span className="text-red-500">*</span>
               </label>
-              <select className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 text-sm text-stone-400 focus:border-stone-500 focus:outline-none transition-colors">
-                <option value="">— Tạo family mới —</option>
-                <option value="fam-001">fam-001 · Soft Linen</option>
-                <option value="fam-002">fam-002 · Fine Sheer</option>
-                <option value="fam-003">fam-003 · Palazzo Velvet</option>
-              </select>
+              <input type="text" value={colorName}
+                onChange={(e) => setColorName(e.target.value)}
+                placeholder="VD: Dusty Rose"
+                className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 text-sm text-stone-100 placeholder:text-stone-700 focus:border-stone-500 focus:outline-none transition-colors" />
+            </div>
+
+            {/* Location code */}
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-2 block">
+                Địa danh / Location Code <span className="text-red-500">*</span>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {LOCATION_CODES.map(({ code, label }) => (
+                  <button key={code} onClick={() => setLocationCode(code)}
+                    className={['rounded-full border px-3 py-1.5 text-xs transition-colors',
+                      locationCode === code
+                        ? 'border-stone-300 bg-stone-100 text-stone-950 font-semibold'
+                        : 'border-stone-700 text-stone-400 hover:border-stone-500 hover:text-stone-200',
+                    ].join(' ')}>
+                    <span className="font-mono">{code}</span>
+                    <span className="ml-1.5 text-stone-500">{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Color group */}
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-1 block">
+                Nhóm màu / Color Group <span className="text-red-500">*</span>
+              </label>
+              <p className="text-xs text-stone-600 mb-2">
+                Chọn thủ công — không để AI tự quyết định vì màu chụp có thể lệch do ánh sáng / camera.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {COLOR_GROUPS.map(({ code, label, hex }) => (
+                  <button key={code} onClick={() => setColorGroup(code)}
+                    className={['flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs transition-colors',
+                      colorGroup === code
+                        ? 'border-stone-300 bg-stone-100 text-stone-950 font-semibold'
+                        : 'border-stone-700 text-stone-400 hover:border-stone-500 hover:text-stone-200',
+                    ].join(' ')}>
+                    <span className="h-3 w-3 rounded-full border border-stone-600 shrink-0" style={{ backgroundColor: hex }} />
+                    <span className="font-mono">{code}</span>
+                    <span className="text-stone-500">{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Internal code preview */}
+            <div className="rounded-xl border border-stone-700 bg-stone-950 p-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-1">Mã nội bộ MrCurtain (tự động)</p>
+                  {internalCodePreview ? (
+                    <p className="font-mono text-xl font-semibold text-stone-100">{internalCodePreview}</p>
+                  ) : (
+                    <p className="font-mono text-lg text-stone-600">MC-???-??00</p>
+                  )}
+                  <p className="text-xs text-stone-600 mt-1">
+                    {locationCode && colorGroup
+                      ? `Tiếp theo trong nhóm MC-${locationCode}-${colorGroup}`
+                      : 'Chọn địa danh và nhóm màu để sinh mã'}
+                  </p>
+                </div>
+                {internalCodePreview && (
+                  <div className="text-right">
+                    <span className="rounded-full bg-emerald-400/10 px-3 py-1 text-xs text-emerald-400 font-medium">
+                      ✓ Sẵn sàng
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="mt-5 flex items-center justify-between">
-            <button onClick={() => setStep('draft_review')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">
-              ← Quay lại
-            </button>
-            <button
-              onClick={() => setStep('source_upload')}
-              disabled={!internalCode.trim() || !internalPatternName.trim()}
-              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
+          <div className="mt-6 flex items-center justify-between">
+            <button onClick={() => setStep('draft_review')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">← Quay lại</button>
+            <button onClick={() => setStep('source_upload')}
+              disabled={!internalCodePreview || !internalPatternName.trim() || !colorName.trim()}
+              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
               Xác nhận mã nội bộ →
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 4: Source material upload ─────────────────────────────────── */}
+      {/* ── Step 4: Upload ảnh vật liệu gốc ─────────────────────────────────── */}
       {step === 'source_upload' && (
         <div className="rounded-2xl border border-stone-800 bg-stone-900 p-6">
-          <SectionHeader
-            number={4}
-            title="Upload ảnh vật liệu gốc"
-            desc="Ảnh nguồn để AI tạo ra 3 ảnh chuẩn. Chụp vải phẳng, ánh sáng tốt, nền trắng hoặc trung tính."
-          />
+          <SectionHeader number={4} title="Upload ảnh vật liệu gốc"
+            desc="Ảnh nguồn để tạo 3 ảnh chuẩn. Đây là dữ liệu gốc — không bị xử lý hay thay thế." />
+
+          {/* Mã đã tạo */}
+          <div className="mb-5 flex items-center gap-3 rounded-xl border border-stone-800 bg-stone-950/50 px-4 py-3">
+            <div>
+              <p className="text-[10px] uppercase tracking-widest text-stone-500">Mã nội bộ đã xác nhận</p>
+              <p className="font-mono text-sm font-semibold text-stone-100">{internalCodePreview}</p>
+            </div>
+            <div className="ml-6">
+              <p className="text-[10px] uppercase tracking-widest text-stone-500">Tên mẫu</p>
+              <p className="text-sm text-stone-300">{internalPatternName}</p>
+            </div>
+          </div>
 
           {sourcePreviewUrl ? (
-            <div className="mt-4 flex items-start gap-4">
-              <div className="h-32 w-32 rounded-xl overflow-hidden border border-stone-700 shrink-0">
+            <div className="flex items-start gap-4">
+              <div className="h-32 w-32 sm:h-40 sm:w-40 rounded-xl overflow-hidden border border-stone-700 shrink-0">
                 <img src={sourcePreviewUrl} alt="Ảnh vật liệu gốc" className="w-full h-full object-cover" />
               </div>
               <div className="flex-1">
                 <p className="text-sm font-medium text-stone-300">Ảnh gốc đã upload</p>
-                <p className="text-xs text-stone-500 mt-1 leading-relaxed">
-                  Đây là source of truth — ảnh này không bị xử lý hay thay thế.
-                  AI sẽ dùng ảnh này để tạo 3 loại ảnh chuẩn.
+                <p className="text-xs text-stone-500 mt-1 mb-4 leading-relaxed">
+                  Source of truth — ảnh này không bị xử lý hay thay thế. Bước tiếp theo sẽ dùng ảnh này để tạo 3 ảnh chuẩn.
                 </p>
-                <div className="mt-4">
+                <div>
                   <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-2 block">
                     Ứng dụng chính <span className="text-red-500">*</span>
                   </label>
                   <p className="text-xs text-stone-600 mb-2">AI dùng context này để tạo Application Image phù hợp</p>
                   <div className="flex flex-wrap gap-2">
                     {APPLICATION_OPTIONS.map((opt) => (
-                      <button
-                        key={opt}
-                        onClick={() => setSelectedApplication(opt)}
-                        className={[
-                          'rounded-full border px-3 py-1.5 text-xs transition-colors',
+                      <button key={opt} onClick={() => setSelectedApplication(opt)}
+                        className={['rounded-full border px-3 py-1.5 text-xs transition-colors',
                           selectedApplication === opt
                             ? 'border-stone-300 bg-stone-100 text-stone-950'
                             : 'border-stone-700 text-stone-400 hover:border-stone-500 hover:text-stone-200',
-                        ].join(' ')}
-                      >
+                        ].join(' ')}>
                         {opt}
                       </button>
                     ))}
                   </div>
                 </div>
-                <button
-                  onClick={() => {
-                    setSourcePreviewUrl(null);
-                    if (sourceInputRef.current) sourceInputRef.current.value = '';
-                  }}
-                  className="mt-3 text-xs text-stone-600 hover:text-stone-400 transition-colors"
-                >
+                <button onClick={() => { setSourcePreviewUrl(null); if (sourceInputRef.current) sourceInputRef.current.value = ''; }}
+                  className="mt-3 text-xs text-stone-600 hover:text-stone-400 transition-colors">
                   Chọn ảnh khác
                 </button>
               </div>
             </div>
           ) : (
-            <DropZone
-              onFile={handleSourceFile}
-              inputRef={sourceInputRef}
-              accept="image/*"
-              hint="Upload ảnh vật liệu gốc"
-              subhint="Chụp phẳng, ánh sáng tốt, nền trắng"
-            />
+            <DropZone onFile={handleSourceFile} inputRef={sourceInputRef} accept="image/*"
+              hint="Upload ảnh vật liệu gốc" subhint="Chụp phẳng, ánh sáng tốt, nền trắng hoặc trung tính" />
           )}
+          <input ref={sourceInputRef} type="file" accept="image/*" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleSourceFile(f); }} />
 
-          <input
-            ref={sourceInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleSourceFile(f);
-            }}
-          />
-
-          <div className="mt-5 flex items-center justify-between">
-            <button onClick={() => setStep('code_mapping')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">
-              ← Quay lại
-            </button>
-            <button
-              onClick={() => setStep('ai_generation')}
+          <div className="mt-6 flex items-center justify-between">
+            <button onClick={() => setStep('code_mapping')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">← Quay lại</button>
+            <button onClick={() => setStep('ai_generation')}
               disabled={!sourcePreviewUrl || !selectedApplication}
-              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              Tiếp tục tạo ảnh →
+              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+              Tiếp theo: Tạo ảnh chuẩn →
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 5: AI image generation + upload thủ công ───────────────────── */}
+      {/* ── Step 5: Tạo 3 ảnh chuẩn ─────────────────────────────────────────── */}
       {step === 'ai_generation' && (
         <div className="rounded-2xl border border-stone-800 bg-stone-900 p-6">
-          <div className="flex items-start justify-between gap-4 mb-5">
-            <SectionHeader
-              number={5}
-              title="Ảnh chuẩn vật liệu"
-              desc={`Tạo bằng AI từ ảnh gốc + ứng dụng "${selectedApplication}", hoặc upload thủ công vào từng ô.`}
-            />
-            <span className="shrink-0 rounded-full border border-stone-700 px-2.5 py-1 text-xs text-stone-400 font-medium tabular-nums">
-              {approvedCount}/3 đã duyệt
-            </span>
-          </div>
+          <SectionHeader number={5} title="Ảnh chuẩn vật liệu"
+            desc="Upload thủ công hoặc tạo mock AI cho mỗi ô ảnh. Bấm 'Dùng ảnh này' để chọn ảnh đưa vào Vault." />
 
-          {/* ── Source image — bigger & clearer ── */}
-          {sourcePreviewUrl && (
-            <div className="mb-5 rounded-xl border border-stone-700 bg-stone-950/60 overflow-hidden">
-              <div className="flex gap-4 p-4">
-                {/* Image — larger than before */}
-                <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-lg overflow-hidden border border-stone-700 shrink-0">
-                  <img
-                    src={sourcePreviewUrl}
-                    alt="Ảnh vật liệu gốc"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                {/* Metadata */}
-                <div className="flex-1 min-w-0 py-1 flex flex-col justify-between">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-1.5">
-                      Source Material Image
-                    </p>
-                    <p className="text-sm font-semibold text-stone-100 mb-0.5">
-                      {internalPatternName || '—'}
-                    </p>
-                    <p className="text-xs font-mono text-stone-500 mb-2">{internalCode || '—'}</p>
-                    <p className="text-xs text-stone-600">
-                      Ứng dụng:{' '}
-                      <span className="text-stone-400">{selectedApplication}</span>
-                    </p>
+          {/* Source image display */}
+          <div className="mb-5 flex items-start gap-4 rounded-xl border border-stone-800 bg-stone-950/50 p-4">
+            {sourcePreviewUrl && (
+              <div className="h-24 w-24 sm:h-28 sm:w-28 rounded-xl overflow-hidden border border-stone-700 shrink-0">
+                <img src={sourcePreviewUrl} alt="Ảnh vật liệu gốc" className="w-full h-full object-cover" />
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] uppercase tracking-widest text-stone-500 mb-1">Ảnh vật liệu gốc</p>
+              <p className="text-sm font-medium text-stone-200">{internalPatternName} · {colorName}</p>
+              <p className="font-mono text-xs text-stone-500 mt-0.5">{internalCodePreview}</p>
+              <p className="text-xs text-stone-600 mt-1">Ứng dụng: {selectedApplication}</p>
+              <div className="mt-3">
+                <p className="text-[10px] text-stone-600 mb-1">Tiến độ bộ ảnh</p>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 h-1.5 rounded-full bg-stone-800 overflow-hidden">
+                    <div className="h-full rounded-full bg-emerald-500 transition-all"
+                      style={{ width: `${(selectedCount / 3) * 100}%` }} />
                   </div>
-                  <div className="flex items-center gap-1.5 mt-3">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    <span className="text-[10px] text-stone-500">Source of truth · không bị overwrite</span>
-                  </div>
+                  <span className={['text-xs font-semibold tabular-nums',
+                    selectedCount === 3 ? 'text-emerald-400' : selectedCount > 0 ? 'text-amber-400' : 'text-stone-600'
+                  ].join(' ')}>{selectedCount}/3</span>
                 </div>
+                {selectedCount === 3 && (
+                  <p className="text-[10px] text-emerald-400 mt-1">Bộ ảnh đã đủ để hiển thị tốt trong Library.</p>
+                )}
               </div>
             </div>
-          )}
+          </div>
 
           {/* Generate all button */}
-          {!allReady && (
-            <button
-              onClick={handleGenerateAll}
-              disabled={generatingAll}
-              className="mb-5 w-full rounded-2xl border border-dashed border-stone-600 py-3 text-sm font-medium text-stone-300 hover:border-stone-400 hover:text-stone-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-            >
+          <div className="mb-5 flex flex-wrap items-center gap-3">
+            <button onClick={handleGenerateAll}
+              disabled={generatingAll || !sourcePreviewUrl}
+              className="flex items-center gap-2 rounded-full bg-stone-800 border border-stone-600 px-4 py-2 text-sm text-stone-200 hover:border-stone-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
               {generatingAll ? (
-                <>
-                  <div className="h-4 w-4 rounded-full border-2 border-stone-600 border-t-amber-500 animate-spin" />
-                  Đang tạo ảnh…
-                </>
+                <><div className="h-3.5 w-3.5 rounded-full border-2 border-stone-600 border-t-amber-400 animate-spin" />Đang tạo...</>
               ) : (
-                <>
-                  <SparkleIcon />
-                  Tạo 3 ảnh chuẩn bằng AI
-                </>
+                <><SparkIcon />Tạo 3 ảnh chuẩn bằng mock AI</>
               )}
             </button>
-          )}
+            <p className="text-xs text-stone-600">hoặc upload thủ công từng ô bên dưới</p>
+          </div>
 
-          {/* ── 3 asset slots ── */}
+          {/* 3 asset slots */}
           <div className="grid gap-4 sm:grid-cols-3">
-            {(Object.keys(slots) as GeneratedAssetType[]).map((type) => {
-              const slot = slots[type];
+            {(Object.entries(slots) as [GeneratedAssetType, AssetSlotState][]).map(([type, slot]) => {
               const meta = ASSET_LABELS[type];
-              const hasImage = !!slot.previewUrl && slot.status !== 'generating';
-
               return (
-                <div key={type} className="rounded-xl border border-stone-800 bg-stone-950/50 overflow-hidden">
+                <div key={type} className="rounded-xl border border-stone-800 bg-stone-950 p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-xs font-semibold text-stone-300">{meta.title}</p>
+                    <SlotStatusBadge status={slot.status} />
+                  </div>
 
-                  {/* ── Preview area ── */}
-                  <div
-                    className="aspect-[4/3] relative overflow-hidden"
+                  {/* Image preview */}
+                  <div className="aspect-[4/3] rounded-xl mb-3 overflow-hidden relative flex items-center justify-center"
                     style={
-                      !hasImage
-                        ? {
-                            background:
-                              slot.status === 'generating'
-                                ? 'repeating-linear-gradient(45deg,#1c1917 0,#1c1917 8px,#252220 8px,#252220 16px)'
-                                : slot.status === 'not_generated'
-                                  ? 'repeating-linear-gradient(45deg,#1c1917 0,#1c1917 8px,#252220 8px,#252220 16px)'
-                                  : `linear-gradient(145deg,${slot.previewColor}33 0%,${slot.previewColor}88 100%)`,
-                          }
-                        : undefined
-                    }
-                  >
-                    {/* Actual image */}
-                    {hasImage && (
-                      <img
-                        src={slot.previewUrl}
-                        alt={meta.title}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-
-                    {/* not_generated placeholder */}
-                    {slot.status === 'not_generated' && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-3">
-                        <div
-                          onClick={() => slotInputRefs.current[type]?.click()}
-                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl bg-stone-800 hover:bg-stone-700 transition-colors"
-                        >
-                          <UploadIcon />
-                        </div>
-                        <span className="text-[10px] text-stone-600 text-center">
-                          Tạo bằng AI hoặc upload thủ công
-                        </span>
+                      slot.previewUrl
+                        ? undefined
+                        : slot.status === 'generating'
+                          ? { background: '#1c1917' }
+                          : { background: 'repeating-linear-gradient(45deg,#1c1917 0px,#1c1917 8px,#262320 8px,#262320 16px)' }
+                    }>
+                    {slot.previewUrl ? (
+                      <img src={slot.previewUrl} alt={meta.title} className="w-full h-full object-cover" />
+                    ) : slot.status === 'generating' ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <div className="h-5 w-5 rounded-full border-2 border-stone-700 border-t-amber-500 animate-spin" />
+                        <p className="text-[10px] text-stone-600">Đang tạo…</p>
                       </div>
+                    ) : (
+                      <p className="text-[10px] text-stone-700 text-center px-3">Chưa có ảnh</p>
                     )}
-
-                    {/* Generating spinner overlay */}
-                    {slot.status === 'generating' && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-                        <div className="h-5 w-5 rounded-full border-2 border-stone-600 border-t-amber-500 animate-spin" />
-                        <span className="text-[10px] text-stone-500">Đang tạo v{slot.version}…</span>
-                      </div>
-                    )}
-
-                    {/* Approved badge */}
-                    {slot.status === 'approved' && (
-                      <div className="absolute top-2 right-2 flex items-center gap-1 rounded-full bg-emerald-900/90 backdrop-blur-sm px-1.5 py-0.5">
-                        <svg className="w-2.5 h-2.5 text-emerald-400" viewBox="0 0 10 10" fill="none">
-                          <path d="M2 5l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                    {slot.status === 'selected' && (
+                      <div className="absolute top-2 right-2 h-6 w-6 rounded-full bg-emerald-500 flex items-center justify-center">
+                        <svg className="w-3.5 h-3.5 text-white" viewBox="0 0 14 14" fill="none">
+                          <path d="M2 7l3.5 3.5L12 3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
-                        <span className="text-[9px] text-emerald-400 font-medium">Đã duyệt</span>
-                      </div>
-                    )}
-
-                    {/* Version / source badge */}
-                    {hasImage && slot.status !== 'approved' && (
-                      <div className="absolute top-2 left-2 rounded-full bg-stone-900/80 backdrop-blur-sm px-2 py-0.5">
-                        <span className="text-[9px] text-stone-400">
-                          {slot.uploadSource === 'manual' ? '↑ Manual' : `AI v${slot.version}`}
-                        </span>
-                      </div>
-                    )}
-                    {hasImage && slot.status === 'approved' && slot.uploadSource === 'manual' && (
-                      <div className="absolute top-2 left-2 rounded-full bg-stone-900/80 backdrop-blur-sm px-2 py-0.5">
-                        <span className="text-[9px] text-stone-400">↑ Manual</span>
                       </div>
                     )}
                   </div>
 
-                  {/* ── Info + actions ── */}
-                  <div className="p-3">
-                    <p className="text-xs font-medium text-stone-200 mb-0.5">{meta.title}</p>
-                    <p className="text-[10px] text-stone-600 mb-3 leading-relaxed">{meta.desc}</p>
-
-                    <div className="mb-3">
-                      <StatusDot status={slot.status} />
-                    </div>
-
-                    {/* Hidden file input cho slot này */}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      ref={(el) => { slotInputRefs.current[type] = el; }}
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) handleManualUpload(type, f);
-                        e.target.value = '';
-                      }}
-                    />
-
-                    <div className="space-y-1.5">
-
-                      {/* ── not_generated ── */}
-                      {slot.status === 'not_generated' && (
-                        <button
-                          onClick={() => slotInputRefs.current[type]?.click()}
-                          className="w-full rounded-full border border-stone-700 py-1.5 text-[10px] text-stone-400 hover:border-stone-400 hover:text-stone-200 transition-colors flex items-center justify-center gap-1"
-                        >
-                          <UploadIcon size="xs" />
-                          Upload thủ công
+                  {/* Actions */}
+                  <div className="space-y-1.5">
+                    {slot.status === 'missing' && (
+                      <>
+                        <button onClick={() => slotInputRefs.current[type]?.click()}
+                          className="w-full rounded-full border border-stone-700 px-2 py-1.5 text-[11px] text-stone-300 hover:border-stone-500 hover:text-white transition-colors">
+                          ↑ Upload thủ công
                         </button>
-                      )}
-
-                      {/* ── pending_review (AI generated) ── */}
-                      {slot.status === 'pending_review' && (
-                        <>
-                          <button
-                            onClick={() => handleApprove(type)}
-                            className="w-full rounded-full bg-emerald-900/30 border border-emerald-800 py-1.5 text-[10px] font-medium text-emerald-400 hover:bg-emerald-900/60 transition-colors"
-                          >
-                            ✓ Approve
+                      </>
+                    )}
+                    {(slot.status === 'generated_mock' || slot.status === 'uploaded') && (
+                      <>
+                        <button onClick={() => handleSelect(type)}
+                          className="w-full rounded-full border border-emerald-800 px-2 py-1.5 text-[11px] text-emerald-400 hover:border-emerald-600 transition-colors">
+                          ✓ Dùng ảnh này
+                        </button>
+                        {slot.status === 'generated_mock' && (
+                          <button onClick={() => handleRegenerate(type)}
+                            className="w-full rounded-full border border-stone-700 px-2 py-1.5 text-[11px] text-stone-400 hover:border-stone-500 hover:text-stone-200 transition-colors">
+                            Tạo lại
                           </button>
-                          <button
-                            onClick={() => handleRegenerate(type)}
-                            className="w-full rounded-full border border-stone-700 py-1.5 text-[10px] text-stone-400 hover:border-stone-500 hover:text-stone-200 transition-colors"
-                          >
-                            ↺ Tạo lại (v{slot.version + 1})
-                          </button>
-                          <button
-                            onClick={() => slotInputRefs.current[type]?.click()}
-                            className="w-full rounded-full border border-stone-800 py-1.5 text-[10px] text-stone-600 hover:border-stone-600 hover:text-stone-400 transition-colors"
-                          >
-                            ↑ Upload thủ công
-                          </button>
-                        </>
-                      )}
-
-                      {/* ── manually_uploaded ── */}
-                      {slot.status === 'manually_uploaded' && (
-                        <>
-                          <button
-                            onClick={() => handleApprove(type)}
-                            className="w-full rounded-full bg-emerald-900/30 border border-emerald-800 py-1.5 text-[10px] font-medium text-emerald-400 hover:bg-emerald-900/60 transition-colors"
-                          >
-                            ✓ Approve
-                          </button>
-                          <button
-                            onClick={() => slotInputRefs.current[type]?.click()}
-                            className="w-full rounded-full border border-stone-700 py-1.5 text-[10px] text-stone-400 hover:border-stone-500 hover:text-stone-200 transition-colors"
-                          >
-                            ↑ Đổi ảnh khác
-                          </button>
-                        </>
-                      )}
-
-                      {/* ── approved ── */}
-                      {slot.status === 'approved' && (
-                        <>
-                          <p className="text-[10px] text-emerald-500 text-center py-0.5">
-                            Đã duyệt ·{' '}
-                            {slot.uploadSource === 'manual' ? 'Upload thủ công' : `v${slot.version}`}
-                          </p>
-                          <button
-                            onClick={() => handleUnapprove(type)}
-                            className="w-full rounded-full border border-stone-800 py-1.5 text-[10px] text-stone-600 hover:border-stone-600 hover:text-stone-400 transition-colors"
-                          >
-                            Bỏ duyệt
-                          </button>
-                          <button
-                            onClick={() => handleRegenerate(type)}
-                            className="w-full rounded-full border border-stone-700 py-1.5 text-[10px] text-stone-400 hover:border-stone-500 transition-colors"
-                          >
-                            ↺ Tạo lại (v{slot.version + 1})
-                          </button>
-                        </>
-                      )}
-
-                    </div>
+                        )}
+                        <button onClick={() => slotInputRefs.current[type]?.click()}
+                          className="w-full rounded-full border border-stone-700 px-2 py-1.5 text-[11px] text-stone-500 hover:border-stone-500 hover:text-stone-300 transition-colors">
+                          Thay ảnh
+                        </button>
+                      </>
+                    )}
+                    {slot.status === 'selected' && (
+                      <>
+                        <button onClick={() => slotInputRefs.current[type]?.click()}
+                          className="w-full rounded-full border border-stone-700 px-2 py-1.5 text-[11px] text-stone-400 hover:border-stone-500 hover:text-stone-200 transition-colors">
+                          Thay ảnh
+                        </button>
+                        <button onClick={() => handleRegenerate(type)}
+                          className="w-full rounded-full border border-stone-700 px-2 py-1.5 text-[11px] text-stone-500 hover:border-stone-500 transition-colors">
+                          Tạo lại
+                        </button>
+                      </>
+                    )}
                   </div>
+
+                  <p className="mt-2 text-[9px] text-stone-700 leading-relaxed">{meta.desc}</p>
+
+                  {/* Hidden file input per slot */}
+                  <input type="file" accept="image/*" className="hidden"
+                    ref={(el) => { slotInputRefs.current[type] = el; }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) { handleManualUpload(type, f); e.target.value = ''; }
+                    }} />
                 </div>
               );
             })}
           </div>
 
-          <div className="mt-5 flex items-center justify-between">
-            <button onClick={() => setStep('source_upload')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">
-              ← Quay lại
-            </button>
+          <div className="mt-6 flex items-center justify-between">
+            <button onClick={() => setStep('source_upload')} className="text-xs text-stone-500 hover:text-stone-300 transition-colors">← Quay lại</button>
             <div className="flex items-center gap-3">
-              {approvedCount === 0 && (
-                <p className="text-xs text-stone-500">Cần approve ít nhất 1 ảnh để lưu</p>
+              {!canSave && (
+                <p className="text-xs text-stone-600">Cần ít nhất 1 ảnh được chọn dùng</p>
               )}
-              {approvedCount > 0 && approvedCount < 3 && (
-                <p className="text-xs text-stone-500">{approvedCount}/3 ảnh đã duyệt</p>
-              )}
-              <button
-                onClick={() => setStep('done')}
-                disabled={approvedCount === 0}
-                className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                Lưu vào Vault →
+              <button onClick={() => setStep('done')} disabled={!canSave}
+                className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                Lưu vào Vault ({selectedCount}/3 ảnh)
               </button>
             </div>
           </div>
@@ -861,34 +674,29 @@ export function SupplierLabelFlow() {
 
       {/* ── Step 6: Done ─────────────────────────────────────────────────────── */}
       {step === 'done' && (
-        <div className="rounded-2xl border border-stone-800 bg-stone-900 p-10 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-900/30 border border-emerald-800 mx-auto mb-4">
+        <div className="rounded-2xl border border-emerald-900/50 bg-stone-900 p-8 text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-400/10">
             <svg className="w-7 h-7 text-emerald-400" viewBox="0 0 24 24" fill="none">
-              <path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
-          <h3 className="text-lg font-semibold text-stone-100 mb-2">Đã lưu vào Vault!</h3>
-          <div className="inline-flex flex-col items-start gap-1 text-xs text-stone-500 text-left bg-stone-800/50 rounded-xl px-4 py-3 mb-4">
-            <span><span className="text-stone-400">Tên mẫu MrCurtain:</span> <span className="text-stone-200 font-medium">{internalPatternName}</span></span>
-            <span><span className="text-stone-400">Mã nội bộ:</span> <span className="font-mono text-stone-200">{internalCode}</span></span>
-            <span><span className="text-stone-400">Supplier Code:</span> <span className="font-mono text-stone-400">{ocrDraft.supplier_code}</span></span>
-            <span><span className="text-stone-400">Ảnh đã duyệt:</span> <span className="text-stone-200">{approvedCount}/3</span></span>
-          </div>
+          <h2 className="text-lg font-semibold text-stone-100 mb-2">Đã lưu vào Vault</h2>
+          <div className="mb-2 font-mono text-sm text-stone-400">{internalCodePreview}</div>
+          <p className="text-sm text-stone-500 mb-1">{internalPatternName} · {colorName}</p>
           <p className="text-xs text-stone-600 mb-6">
-            Trạng thái: <span className="text-amber-400">Chờ duyệt (need_review)</span>.
-            Admin cần duyệt trước khi publish ra Library.
+            NCC: {ocrDraft.supplier_code} · {ocrDraft.supplier_name}
+          </p>
+          <p className="text-sm text-stone-400 mb-6">
+            {selectedCount}/3 ảnh đã chọn dùng. Vật liệu đang ở trạng thái <span className="font-semibold text-stone-200">Nháp</span>.
+            Vào Vault → Vật liệu để bật hiển thị trong Library.
           </p>
           <div className="flex flex-wrap gap-3 justify-center">
-            <a
-              href="/vault/materials"
-              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors"
-            >
+            <a href="/vault/materials"
+              className="rounded-full bg-stone-100 px-5 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors">
               Xem trong Vault
             </a>
-            <button
-              onClick={resetFlow}
-              className="rounded-full border border-stone-700 px-5 py-2 text-sm text-stone-400 hover:border-stone-500 hover:text-stone-200 transition-colors"
-            >
+            <button onClick={resetFlow}
+              className="rounded-full border border-stone-700 px-5 py-2 text-sm text-stone-400 hover:border-stone-500 hover:text-stone-200 transition-colors">
               Nhập vật liệu mới
             </button>
           </div>
@@ -898,54 +706,62 @@ export function SupplierLabelFlow() {
   );
 }
 
-// ── Reusable sub-components ────────────────────────────────────────────────────
+// ── Sub-components ─────────────────────────────────────────────────────────────
+
+function SlotStatusBadge({ status }: { status: GenerationStatus | 'generating' }) {
+  const map: Record<string, string> = {
+    missing:        'bg-stone-800 text-stone-500',
+    generating:     'bg-amber-400/10 text-amber-400',
+    uploaded:       'bg-sky-400/10 text-sky-400',
+    generated_mock: 'bg-amber-400/10 text-amber-400',
+    selected:       'bg-emerald-400/10 text-emerald-400',
+  };
+  const label: Record<string, string> = {
+    missing:        'Chưa có',
+    generating:     'Đang tạo…',
+    uploaded:       'Đã upload',
+    generated_mock: 'Mock AI',
+    selected:       'Đang dùng',
+  };
+  return (
+    <span className={['rounded-full px-2 py-0.5 text-[9px] font-medium uppercase tracking-wide', map[status] ?? 'bg-stone-800 text-stone-500'].join(' ')}>
+      {label[status] ?? status}
+    </span>
+  );
+}
 
 function StepProgress({ currentStep }: { currentStep: FlowStep }) {
-  const DISPLAY_STEPS = [
-    { id: 'label_upload', label: 'Nhãn NCC' },
-    { id: 'draft_review', label: 'Xem lại' },
-    { id: 'code_mapping', label: 'Mã nội bộ' },
-    { id: 'source_upload', label: 'Ảnh gốc' },
-    { id: 'ai_generation', label: 'Tạo ảnh' },
-    { id: 'done', label: 'Lưu Vault' },
-  ] as const;
-
-  const STEP_ORDER: FlowStep[] = [
-    'label_upload', 'label_scanning', 'draft_review',
-    'code_mapping', 'source_upload', 'ai_generation', 'done',
+  const steps: { key: FlowStep; label: string }[] = [
+    { key: 'label_upload', label: 'Nhãn NCC' },
+    { key: 'draft_review', label: 'Thông tin' },
+    { key: 'code_mapping', label: 'Mã nội bộ' },
+    { key: 'source_upload', label: 'Ảnh gốc' },
+    { key: 'ai_generation', label: 'Ảnh chuẩn' },
+    { key: 'done', label: 'Hoàn tất' },
   ];
-  const currentIdx = STEP_ORDER.indexOf(currentStep);
+  const scanningIdx = steps.findIndex((s) => s.key === 'label_upload');
+  const currentIdx = steps.findIndex((s) => s.key === currentStep);
+  const effectiveIdx = currentStep === 'label_scanning' ? scanningIdx : currentIdx;
 
   return (
-    <div className="flex items-center gap-0 overflow-x-auto pb-1">
-      {DISPLAY_STEPS.map((s, i) => {
-        const stepIdx = STEP_ORDER.indexOf(s.id as FlowStep);
-        const isActive = s.id === currentStep || (currentStep === 'label_scanning' && s.id === 'label_upload');
-        const isDone = stepIdx < currentIdx && !(currentStep === 'label_scanning' && i === 0);
+    <div className="flex items-center gap-0">
+      {steps.map((s, i) => {
+        const done = i < effectiveIdx;
+        const active = i === effectiveIdx;
         return (
-          <div key={s.id} className="flex items-center shrink-0">
+          <div key={s.key} className="flex items-center flex-1 last:flex-none">
             <div className="flex flex-col items-center gap-1">
-              <div className={[
-                'h-7 w-7 rounded-full border-2 flex items-center justify-center text-[10px] font-semibold transition-all',
-                isActive ? 'border-stone-300 bg-stone-300 text-stone-950'
-                  : isDone ? 'border-emerald-600 bg-emerald-600/20 text-emerald-400'
-                    : 'border-stone-700 bg-stone-900 text-stone-600',
+              <div className={['h-6 w-6 rounded-full flex items-center justify-center text-[10px] font-semibold transition-colors',
+                done ? 'bg-emerald-500 text-white' : active ? 'bg-stone-100 text-stone-950' : 'bg-stone-800 text-stone-500'
               ].join(' ')}>
-                {isDone ? (
-                  <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none">
-                    <path d="M2.5 6l2.5 2.5 5-5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                ) : i + 1}
+                {done ? '✓' : i + 1}
               </div>
-              <span className={[
-                'text-[9px] whitespace-nowrap',
-                isActive ? 'text-stone-300' : isDone ? 'text-emerald-600' : 'text-stone-700',
-              ].join(' ')}>
+              <span className={['text-[9px] whitespace-nowrap', active ? 'text-stone-200' : done ? 'text-emerald-400' : 'text-stone-600'].join(' ')}>
                 {s.label}
               </span>
             </div>
-            {i < DISPLAY_STEPS.length - 1 && (
-              <div className={['h-px w-8 sm:w-14 mx-1 mb-4', isDone ? 'bg-emerald-800' : 'bg-stone-800'].join(' ')} />
+            {i < steps.length - 1 && (
+              <div className={['flex-1 h-px mx-1 mb-3', done ? 'bg-emerald-500/50' : 'bg-stone-800'].join(' ')} />
             )}
           </div>
         );
@@ -956,14 +772,27 @@ function StepProgress({ currentStep }: { currentStep: FlowStep }) {
 
 function SectionHeader({ number, title, desc }: { number: number; title: string; desc: string }) {
   return (
-    <div className="mb-4">
-      <div className="flex items-center gap-2 mb-1">
-        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-stone-700 text-[10px] font-semibold text-stone-300">
-          {number}
-        </span>
-        <h3 className="text-sm font-semibold text-stone-100">{title}</h3>
+    <div className="mb-5">
+      <div className="flex items-start gap-3">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-stone-700 text-[11px] font-semibold text-stone-300">{number}</span>
+        <div>
+          <h3 className="text-sm font-semibold text-stone-100">{title}</h3>
+          <p className="mt-0.5 text-xs text-stone-500 leading-relaxed">{desc}</p>
+        </div>
       </div>
-      <p className="text-xs text-stone-500 leading-relaxed ml-7">{desc}</p>
+    </div>
+  );
+}
+
+function DraftField({
+  label, value, onChange, mono,
+}: { label: string; value: string; onChange: (v: string) => void; mono?: boolean }) {
+  return (
+    <div>
+      <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-1 block">{label}</label>
+      <input type="text" value={value} onChange={(e) => onChange(e.target.value)}
+        className={['w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-sm text-stone-100 placeholder:text-stone-700 focus:border-stone-500 focus:outline-none transition-colors',
+          mono ? 'font-mono' : ''].join(' ')} />
     </div>
   );
 }
@@ -975,94 +804,46 @@ function DropZone({ onFile, inputRef, accept, hint, subhint }: {
   hint: string;
   subhint: string;
 }) {
-  const handleDrop = useCallback((e: React.DragEvent) => {
+  function handleDrop(e: React.DragEvent) {
     e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file) onFile(file);
-  }, [onFile]);
+    const f = e.dataTransfer.files[0];
+    if (f) onFile(f);
+  }
   return (
-    <div
-      onDrop={handleDrop}
-      onDragOver={(e) => e.preventDefault()}
-      onClick={() => inputRef.current?.click()}
-      className="mt-4 flex h-44 cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-stone-700 hover:border-stone-500 transition-colors bg-stone-950/30"
-    >
-      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-800">
-        <svg className="w-5 h-5 text-stone-500" viewBox="0 0 20 20" fill="none">
-          <path d="M10 13V7M10 7L7.5 9.5M10 7l2.5 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M3 13v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-        </svg>
+    <div onDragOver={(e) => e.preventDefault()} onDrop={handleDrop} onClick={() => inputRef.current?.click()}
+      className="mt-4 cursor-pointer rounded-2xl border-2 border-dashed border-stone-700 p-10 text-center hover:border-stone-500 hover:bg-stone-800/30 transition-colors">
+      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-800">
+        <UploadIcon />
       </div>
-      <div className="text-center">
-        <p className="text-sm text-stone-400">{hint}</p>
-        <p className="text-xs text-stone-600 mt-0.5">{subhint}</p>
-      </div>
-    </div>
-  );
-}
-
-function DraftField({ label, value, onChange, mono, className }: {
-  label: string; value: string; onChange: (v: string) => void; mono?: boolean; className?: string;
-}) {
-  return (
-    <div className={className}>
-      <label className="text-[10px] uppercase tracking-widest text-stone-500 mb-1.5 block">{label}</label>
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={[
-          'w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 text-sm text-stone-100',
-          'placeholder:text-stone-700 focus:border-stone-500 focus:outline-none transition-colors',
-          mono ? 'font-mono' : '',
-        ].join(' ')}
-      />
-    </div>
-  );
-}
-
-function StatusDot({ status }: { status: GenerationStatus }) {
-  const map: Record<GenerationStatus, { dot: string; label: string; text: string }> = {
-    not_generated:     { dot: 'bg-stone-700',               label: 'Chưa tạo',         text: 'text-stone-600'  },
-    generating:        { dot: 'bg-amber-500 animate-pulse', label: 'Đang tạo…',         text: 'text-amber-500'  },
-    generated:         { dot: 'bg-sky-500',                 label: 'Chờ duyệt',         text: 'text-sky-400'    },
-    pending_review:    { dot: 'bg-sky-500',                 label: 'Chờ duyệt',         text: 'text-sky-400'    },
-    manually_uploaded: { dot: 'bg-violet-500',              label: 'Upload thủ công',   text: 'text-violet-400' },
-    approved:          { dot: 'bg-emerald-500',             label: 'Đã duyệt',          text: 'text-emerald-400'},
-  };
-  const s = map[status] ?? map['not_generated'];
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className={['h-2 w-2 rounded-full shrink-0', s.dot].join(' ')} />
-      <span className={['text-[10px]', s.text].join(' ')}>{s.label}</span>
+      <p className="text-sm text-stone-400">{hint}</p>
+      <p className="mt-1 text-xs text-stone-600">{subhint}</p>
     </div>
   );
 }
 
 function ScanIcon({ size = 'md' }: { size?: 'sm' | 'md' }) {
-  const cls = size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4';
+  const cls = size === 'sm' ? 'w-3.5 h-3.5' : 'w-5 h-5';
   return (
     <svg className={cls} viewBox="0 0 16 16" fill="none">
       <path d="M3 6V4a1 1 0 0 1 1-1h2M10 3h2a1 1 0 0 1 1 1v2M13 10v2a1 1 0 0 1-1 1h-2M6 13H4a1 1 0 0 1-1-1v-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-      <path d="M3 8h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M2 8h12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }
 
-function SparkleIcon() {
+function UploadIcon() {
   return (
-    <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
-      <path d="M8 1v3M8 12v3M1 8h3M12 8h3M3.22 3.22l2.12 2.12M10.66 10.66l2.12 2.12M3.22 12.78l2.12-2.12M10.66 5.34l2.12-2.12" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    <svg className="w-5 h-5 text-stone-400" viewBox="0 0 20 20" fill="none">
+      <path d="M10 3v10M6 7l4-4 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3 15h14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
 
-function UploadIcon({ size = 'md' }: { size?: 'xs' | 'md' }) {
-  const cls = size === 'xs' ? 'w-3 h-3' : 'w-4 h-4';
+function SparkIcon() {
   return (
-    <svg className={cls} viewBox="0 0 16 16" fill="none">
-      <path d="M8 10V4M8 4L5.5 6.5M8 4l2.5 2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M2.5 11v1.5A1.5 1.5 0 0 0 4 14h8a1.5 1.5 0 0 0 1.5-1.5V11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    <svg className="w-3.5 h-3.5" viewBox="0 0 14 14" fill="none">
+      <path d="M7 1v2M7 11v2M1 7h2M11 7h2M3 3l1.5 1.5M9.5 9.5L11 11M3 11l1.5-1.5M9.5 4.5L11 3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
     </svg>
   );
 }

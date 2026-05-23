@@ -1,21 +1,20 @@
 import Link from 'next/link';
 import { MOCK_VAULT_MATERIALS, getImageSetStatus } from '@/lib/vault-data';
 import { StatusBadge, ImageSetBadge } from '@/app/vault/page';
-import type { GenerationStatus, GeneratedAssetType } from '@/types/fabric';
+import type { GeneratedAssetType, GenerationStatus } from '@/types/fabric';
 
 const ASSET_LABELS: Record<GeneratedAssetType, string> = {
-  application_image: 'Application',
-  flat_scale_image: 'Flat Scale',
+  application_image: 'App',
+  flat_scale_image: 'Flat',
   macro_texture_image: 'Macro',
 };
 
+// Biểu tượng trạng thái ảnh — không dùng approval
 const STATUS_ICON: Record<GenerationStatus, { symbol: string; color: string }> = {
-  not_generated:     { symbol: 'o', color: 'text-stone-600'  },
-  generating:        { symbol: 'o', color: 'text-amber-500'  },
-  generated:         { symbol: 'x', color: 'text-sky-400'    },
-  pending_review:    { symbol: 'x', color: 'text-sky-400'    },
-  manually_uploaded: { symbol: 'u', color: 'text-violet-400' },
-  approved:          { symbol: 'v', color: 'text-emerald-400' },
+  missing:        { symbol: '○', color: 'text-stone-600'  },
+  uploaded:       { symbol: '↑', color: 'text-sky-400'    },
+  generated_mock: { symbol: '◎', color: 'text-amber-400'  },
+  selected:       { symbol: '✓', color: 'text-emerald-400' },
 };
 
 export default function VaultMaterialsPage() {
@@ -29,22 +28,30 @@ export default function VaultMaterialsPage() {
               <nav className="flex items-center gap-2 text-xs text-stone-500 mb-2">
                 <Link href="/vault" className="hover:text-stone-300 transition-colors">Vault</Link>
                 <span>&rsaquo;</span>
-                <span className="text-stone-300">Vat lieu</span>
+                <span className="text-stone-300">Vật liệu</span>
               </nav>
-              <h1 className="text-xl font-semibold tracking-tight">Quan ly vat lieu</h1>
+              <h1 className="text-xl font-semibold tracking-tight">Quản lý vật liệu</h1>
               <p className="mt-1 text-sm text-stone-400">
-                {MOCK_VAULT_MATERIALS.length} vat lieu trong Vault
+                {MOCK_VAULT_MATERIALS.length} vật liệu trong Vault
               </p>
             </div>
-            <Link
-              href="/vault/new-from-supplier-label"
-              className="flex items-center gap-2 rounded-full bg-stone-50 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
-                <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-              Nhap tu nhan NCC
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/vault/new"
+                className="rounded-full border border-stone-700 px-3 py-2 text-xs font-medium text-stone-300 hover:border-stone-500 hover:text-white transition-colors"
+              >
+                + Tạo thủ công
+              </Link>
+              <Link
+                href="/vault/new-from-supplier-label"
+                className="flex items-center gap-2 rounded-full bg-stone-50 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-white transition-colors"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
+                  <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+                Nhập từ nhãn NCC
+              </Link>
+            </div>
           </div>
         </div>
       </div>
@@ -52,8 +59,30 @@ export default function VaultMaterialsPage() {
       {/* Filter bar */}
       <div className="border-b border-stone-800 bg-stone-900/50">
         <div className="mx-auto max-w-screen-xl px-8 py-3 flex items-center gap-3 overflow-x-auto">
-          {(['all', 'draft', 'need_review', 'approved', 'published'] as const).map((f) => (
-            <FilterChip key={f} label={f === 'all' ? 'Tat ca' : f === 'need_review' ? 'Cho duyet' : f === 'approved' ? 'Da duyet' : f === 'published' ? 'Published' : 'Draft'} active={f === 'all'} />
+          {(['all', 'published', 'draft', 'hidden'] as const).map((f) => (
+            <FilterChip
+              key={f}
+              label={f === 'all' ? 'Tất cả' : f === 'published' ? 'Đang hiển thị' : f === 'draft' ? 'Nháp' : 'Đã ẩn'}
+              active={f === 'all'}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Legend */}
+      <div className="border-b border-stone-800 bg-stone-900/30">
+        <div className="mx-auto max-w-screen-xl px-8 py-2 flex items-center gap-5">
+          <span className="text-[10px] text-stone-600 uppercase tracking-wider">Ký hiệu ảnh:</span>
+          {(Object.entries(STATUS_ICON) as [GenerationStatus, { symbol: string; color: string }][]).map(([key, val]) => (
+            <div key={key} className="flex items-center gap-1">
+              <span className={['text-sm leading-none', val.color].join(' ')}>{val.symbol}</span>
+              <span className="text-[10px] text-stone-500">{
+                key === 'missing' ? 'Chưa có' :
+                key === 'uploaded' ? 'Đã upload' :
+                key === 'generated_mock' ? 'Mock AI' :
+                'Đã chọn'
+              }</span>
+            </div>
           ))}
         </div>
       </div>
@@ -85,7 +114,7 @@ export default function VaultMaterialsPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     <h3 className="text-sm font-semibold text-stone-100">
-                      {material.draft_pattern_name ?? 'Chua dat ten'}
+                      {material.draft_pattern_name ?? 'Chưa đặt tên'}
                     </h3>
                     <StatusBadge status={material.status} />
                   </div>
@@ -98,8 +127,8 @@ export default function VaultMaterialsPage() {
                     {material.draft_supplier_code && (
                       <span className="font-mono text-stone-500">NCC: {material.draft_supplier_code}</span>
                     )}
-                    {material.fabric_code && (
-                      <span className="font-mono text-stone-400">MC: {material.fabric_code}</span>
+                    {material.internal_code && (
+                      <span className="font-mono text-stone-400">MC: {material.internal_code}</span>
                     )}
                   </div>
                 </div>
@@ -107,8 +136,8 @@ export default function VaultMaterialsPage() {
                 {/* Image status */}
                 <div className="flex flex-col items-end gap-2">
                   <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-stone-600 uppercase tracking-wider mr-1">Anh</span>
-                    <ImageSetBadge count={imageStatus.approved_count} />
+                    <span className="text-[10px] text-stone-600 uppercase tracking-wider mr-1">Ảnh</span>
+                    <ImageSetBadge count={imageStatus.selected_count} />
                   </div>
                   <div className="flex items-center gap-3">
                     {types.map((type) => {
@@ -130,42 +159,47 @@ export default function VaultMaterialsPage() {
 
                 {/* Actions */}
                 <div className="flex flex-col items-end gap-2 shrink-0">
-                  {(material.status === 'draft' || material.status === 'need_review') ? (
+                  {material.status === 'draft' && (
                     <Link
                       href="/vault/new-from-supplier-label"
                       className="rounded-full border border-stone-700 px-3 py-1.5 text-xs text-stone-300 hover:border-stone-500 hover:text-stone-100 transition-colors"
                     >
-                      Tiep tuc workflow
+                      Tiếp tục nhập
                     </Link>
-                  ) : null}
-                  {material.status === 'approved' && (
-                    <button className="rounded-full border border-emerald-800/60 px-3 py-1.5 text-xs text-emerald-400 hover:border-emerald-600 transition-colors">
-                      Publish ra Library
+                  )}
+                  {material.status === 'hidden' && (
+                    <button className="rounded-full border border-stone-700 px-3 py-1.5 text-xs text-stone-400 hover:border-stone-500 transition-colors">
+                      Hiển thị lại
+                    </button>
+                  )}
+                  {material.status === 'published' && (
+                    <button className="rounded-full border border-stone-700 px-3 py-1.5 text-xs text-stone-400 hover:border-stone-500 transition-colors">
+                      Ẩn khỏi Library
                     </button>
                   )}
                   <Link
                     href="/vault/assets"
                     className="text-xs text-stone-600 hover:text-stone-400 transition-colors"
                   >
-                    Xem anh &rarr;
+                    Quản lý ảnh →
                   </Link>
                 </div>
               </div>
 
-              {/* Progress bar */}
+              {/* Progress bar — số ảnh đã chọn dùng */}
               <div className="mt-4 h-1 rounded-full bg-stone-800 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-emerald-500 transition-all"
-                  style={{ width: `${(imageStatus.approved_count / 3) * 100}%` }}
+                  style={{ width: `${(imageStatus.selected_count / 3) * 100}%` }}
                 />
               </div>
               <div className="mt-1.5 flex items-center justify-between">
                 <span className="text-[10px] text-stone-600">
-                  {imageStatus.approved_count === 0
-                    ? 'Chua co anh chuan'
-                    : imageStatus.approved_count === 3
-                      ? 'Bo anh day du'
-                      : `${imageStatus.approved_count}/3 anh da duyet`}
+                  {imageStatus.selected_count === 0
+                    ? 'Chưa có ảnh chuẩn'
+                    : imageStatus.selected_count === 3
+                      ? 'Bộ ảnh đã đủ để hiển thị tốt trong Library'
+                      : `${imageStatus.selected_count}/3 ảnh đã chọn dùng`}
                 </span>
                 <span className="text-[10px] text-stone-600">
                   {material.raw_assets.length} raw asset

@@ -53,9 +53,9 @@ export type FabricVariantFlat = FabricVariant & FabricFamily & {
 // ── Vault: Raw assets (source of truth, never overwritten) ────────────────────
 
 export type RawAssetType =
-  | 'supplier_label_image'   // anh nhan NCC chup duoc
-  | 'source_material_image'  // anh vat lieu goc de AI tao ra 3 anh chuan
-  | 'raw_ocr_text';          // text tho tu OCR nhan NCC
+  | 'supplier_label_image'   // ảnh nhãn NCC chụp được
+  | 'source_material_image'  // ảnh vật liệu gốc để AI tạo 3 ảnh chuẩn
+  | 'raw_ocr_text';          // text thô từ OCR nhãn NCC
 
 export type RawAsset = {
   id: string;
@@ -69,75 +69,90 @@ export type RawAsset = {
   uploaded_by?: string;
 };
 
-// ── Vault: Generated assets (derived from source_material_image via AI) ───────
+// ── Vault: Generated / Standard assets ────────────────────────────────────────
 
 export type GeneratedAssetType =
-  | 'application_image'    // anh minh hoa thanh pham (rem, sofa, dau giuong...)
-  | 'flat_scale_image'     // anh phang co thuoc de cam nhan ty le
-  | 'macro_texture_image'; // anh can be mat - thay soi det, gan, do bong
+  | 'application_image'    // ảnh minh họa thành phẩm (rèm, sofa, đầu giường...)
+  | 'flat_scale_image'     // ảnh phẳng có thước để cảm nhận tỷ lệ
+  | 'macro_texture_image'; // ảnh cận bề mặt — thấy sợi dệt, gân, độ bóng
 
+// Trạng thái ảnh đơn giản — không dùng approval workflow
 export type GenerationStatus =
-  | 'not_generated'     // chua tao
-  | 'generating'        // dang xu ly (mock: setTimeout)
-  | 'generated'         // backward-compat alias cho pending_review
-  | 'pending_review'    // da tao / upload xong, cho duyet
-  | 'manually_uploaded' // user upload thu cong - cho duyet
-  | 'approved';         // da duyet, san sang publish
+  | 'missing'         // chưa có ảnh
+  | 'uploaded'        // đã upload thủ công (chưa chọn dùng)
+  | 'generated_mock'  // mock AI đã tạo (chưa chọn dùng)
+  | 'selected';       // đã bấm "Dùng ảnh này"
 
 export type GeneratedAsset = {
   id: string;
   variant_id?: string;
   family_id?: string;
   asset_type: GeneratedAssetType;
-  source_type: 'ai_generated';
+  source_type: 'ai_generated' | 'uploaded_manual' | 'generated_mock';
   generation_status: GenerationStatus;
   generation_prompt?: string;
   source_asset_id?: string;
   url?: string;
+  preview_url?: string;        // local object URL for manual upload preview
   placeholder_color?: string;
-  is_approved: boolean;
-  approved_by?: string;
-  approved_at?: string;
   version: number;
   created_at: string;
   updated_at: string;
 };
 
-// Tom tat trang thai bo anh cua mot variant
+// Tóm tắt trạng thái bộ ảnh của một variant
 export type ImageSetStatus = {
   application_image: GenerationStatus;
   flat_scale_image: GenerationStatus;
   macro_texture_image: GenerationStatus;
-  approved_count: number;  // 0-3
+  selected_count: number; // 0–3: số ảnh đã "Dùng ảnh này"
+  has_any: number;        // tổng số ô có ảnh (kể cả chưa selected)
 };
 
 // ── Vault: Draft material entry (before publish to Library) ───────────────────
 
+// Trạng thái vật liệu trong Vault — đơn giản, không dùng approval workflow
 export type VaultMaterialStatus =
-  | 'draft'        // moi tao
-  | 'need_review'  // da dien du, cho kiem tra
-  | 'approved'     // da duyet, san sang publish
-  | 'published'    // da publish ra Library
-  | 'archived';    // an khoi Library, giu du lieu
+  | 'draft'      // nháp, chưa đủ thông tin
+  | 'published'  // đang hiển thị trong Library
+  | 'hidden';    // đã ẩn khỏi Library, vẫn giữ dữ liệu
 
 export type VaultMaterial = {
   id: string;
-  // OCR draft fields (co the chinh truoc khi confirm)
+
+  // Thông tin NCC gốc (source of truth — không được mất)
+  supplier_name?: string;
+  supplier_collection?: string;
+  supplier_material_name?: string;
+
+  // OCR draft fields (có thể chỉnh trước khi confirm)
   draft_supplier_code?: string;
   draft_pattern_name?: string;
   draft_composition?: string;
   draft_collection?: string;
   draft_color_name?: string;
-  // Confirmed internal data
-  fabric_code?: string;
+
+  // AI gợi ý màu — chỉ tham khảo, người dùng phải chọn color_group thủ công
+  ai_suggested_color?: string;
+
+  // Mã nội bộ MrCurtain — sinh tự động từ location_code + color_group
+  location_code?: string;   // VD: 'HUI', 'DLI', 'DAD', 'SGN'
+  color_group?: string;     // VD: 'SD', 'GY', 'BE', 'GR'
+  internal_code?: string;   // VD: 'MC-HUI-SD01' — sinh sau khi chọn location + color_group
+
+  // Confirmed internal data (after full entry)
+  fabric_code?: string;     // alias for internal_code khi đã confirm
   family_id?: string;
   variant_id?: string;
+
   // Workflow
   status: VaultMaterialStatus;
+  main_application?: string;   // context để AI tạo application_image
+
+  // Assets
   raw_assets: RawAsset[];
   generated_assets: GeneratedAsset[];
-  // Main application - context de AI tao application_image
-  main_application?: string;
+
   created_at: string;
   updated_at: string;
 };

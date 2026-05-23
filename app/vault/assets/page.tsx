@@ -5,46 +5,37 @@ import type { GeneratedAsset, GeneratedAssetType, GenerationStatus } from '@/typ
 const ASSET_META: Record<GeneratedAssetType, { label: string; desc: string }> = {
   application_image: {
     label: 'Application Image',
-    desc: 'Minh hoa thanh pham trong khong gian (rem, sofa, dau giuong...)',
+    desc: 'Minh họa thành phẩm trong không gian (rèm, sofa, đầu giường...)',
   },
   flat_scale_image: {
     label: 'Flat Scale Image',
-    desc: 'Vat lieu chup phang co thuoc - cam nhan ty le va pattern repeat',
+    desc: 'Vật liệu chụp phẳng có thước — cảm nhận tỷ lệ và pattern repeat',
   },
   macro_texture_image: {
     label: 'Macro Texture',
-    desc: 'Anh can be mat - thay soi det, gan noi, do bong. Dung cho Visual Search',
+    desc: 'Ảnh cận bề mặt — thấy sợi dệt, gân nổi, độ bóng. Dùng cho Visual Search',
   },
 };
 
+// Trạng thái ảnh đơn giản — không dùng approval
 const STATUS_MAP: Record<GenerationStatus, { label: string; dot: string; badge: string }> = {
-  not_generated: {
-    label: 'Chua tao',
+  missing: {
+    label: 'Chưa có ảnh',
     dot: 'bg-stone-700',
     badge: 'bg-stone-800 text-stone-500',
   },
-  generating: {
-    label: 'Dang tao...',
-    dot: 'bg-amber-500 animate-pulse',
+  uploaded: {
+    label: 'Đã upload',
+    dot: 'bg-sky-500',
+    badge: 'bg-sky-400/10 text-sky-400',
+  },
+  generated_mock: {
+    label: 'Mock AI',
+    dot: 'bg-amber-500',
     badge: 'bg-amber-400/10 text-amber-400',
   },
-  generated: {
-    label: 'Cho duyet',
-    dot: 'bg-sky-500',
-    badge: 'bg-sky-400/10 text-sky-400',
-  },
-  pending_review: {
-    label: 'Cho duyet',
-    dot: 'bg-sky-500',
-    badge: 'bg-sky-400/10 text-sky-400',
-  },
-  manually_uploaded: {
-    label: 'Upload thu cong',
-    dot: 'bg-violet-500',
-    badge: 'bg-violet-400/10 text-violet-400',
-  },
-  approved: {
-    label: 'Da duyet',
+  selected: {
+    label: 'Đang dùng',
     dot: 'bg-emerald-500',
     badge: 'bg-emerald-400/10 text-emerald-400',
   },
@@ -65,12 +56,12 @@ export default function VaultAssetsPage() {
           <nav className="flex items-center gap-2 text-xs text-stone-500 mb-2">
             <Link href="/vault" className="hover:text-stone-300 transition-colors">Vault</Link>
             <span>&#x203A;</span>
-            <span className="text-stone-300">Anh chuan</span>
+            <span className="text-stone-300">Ảnh chuẩn</span>
           </nav>
-          <h1 className="text-xl font-semibold tracking-tight">Quan ly anh chuan</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Quản lý ảnh chuẩn</h1>
           <p className="mt-1 text-sm text-stone-400">
-            Duyet va quan ly bo 3 anh AI cho tung vat lieu.
-            Anh duoc duyet moi hien thi trong Library.
+            Upload và chọn bộ 3 ảnh chuẩn cho từng vật liệu.
+            Ảnh được chọn dùng ("Dùng ảnh này") mới hiển thị trong Library.
           </p>
         </div>
       </div>
@@ -101,27 +92,30 @@ export default function VaultAssetsPage() {
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-sm font-semibold text-stone-100">
-                      {material.draft_pattern_name ?? 'Chua dat ten'}
+                      {material.draft_pattern_name ?? 'Chưa đặt tên'}
                     </h3>
-                    {material.fabric_code && (
+                    {material.internal_code && (
                       <span className="font-mono text-[10px] text-stone-500 bg-stone-800 rounded px-1.5 py-0.5">
-                        {material.fabric_code}
+                        {material.internal_code}
                       </span>
                     )}
                   </div>
                   <p className="text-xs text-stone-500 mt-0.5">
                     {material.draft_color_name} · {material.draft_supplier_code}
+                    {imageStatus.selected_count === 3 && (
+                      <span className="ml-2 text-emerald-400">✓ Bộ ảnh đã đủ</span>
+                    )}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-stone-500">
-                    {imageStatus.approved_count}/3 anh duyet
+                    {imageStatus.selected_count}/3 ảnh đang dùng
                   </span>
                   <Link
                     href="/vault/new-from-supplier-label"
                     className="rounded-full border border-stone-700 px-3 py-1 text-[10px] text-stone-400 hover:border-stone-500 hover:text-stone-200 transition-colors"
                   >
-                    Mo workflow
+                    Mở workflow
                   </Link>
                 </div>
               </div>
@@ -130,7 +124,7 @@ export default function VaultAssetsPage() {
               <div className="grid gap-px sm:grid-cols-3 bg-stone-800">
                 {types.map((type) => {
                   const asset = material.generated_assets.find((a) => a.asset_type === type);
-                  const status: GenerationStatus = asset?.generation_status ?? 'not_generated';
+                  const status: GenerationStatus = asset?.generation_status ?? 'missing';
                   const statusInfo = STATUS_MAP[status];
                   const meta = ASSET_META[type];
 
@@ -154,29 +148,29 @@ export default function VaultAssetsPage() {
                         className="aspect-[4/3] rounded-xl mb-3 flex items-center justify-center overflow-hidden"
                         style={{
                           backgroundColor:
-                            status !== 'not_generated'
+                            status !== 'missing'
                               ? (asset?.placeholder_color ?? '#2d2d2d') + '44'
                               : undefined,
                           background:
-                            status === 'not_generated'
+                            status === 'missing'
                               ? 'repeating-linear-gradient(45deg, #1c1917 0px, #1c1917 8px, #262320 8px, #262320 16px)'
                               : undefined,
                         }}
                       >
-                        {status === 'not_generated' ? (
-                          <p className="text-[10px] text-stone-700 text-center px-3">Chua tao anh</p>
-                        ) : status === 'generating' ? (
+                        {status === 'missing' ? (
+                          <p className="text-[10px] text-stone-700 text-center px-3">Chưa có ảnh</p>
+                        ) : status === 'generated_mock' ? (
                           <div className="flex flex-col items-center gap-2">
-                            <div className="h-5 w-5 rounded-full border-2 border-stone-600 border-t-amber-500 animate-spin" />
-                            <p className="text-[10px] text-stone-500">Dang tao...</p>
+                            <div className="h-5 w-5 rounded-full border-2 border-stone-600 border-t-amber-500" />
+                            <p className="text-[10px] text-stone-500">Mock AI</p>
                           </div>
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center gap-1"
                             style={{ background: `linear-gradient(145deg, ${asset?.placeholder_color ?? '#888'}33 0%, ${asset?.placeholder_color ?? '#888'}88 100%)` }}>
                             <p className="text-[10px] uppercase tracking-widest text-stone-400 opacity-60">
-                              {type.replace('_', ' ')}
+                              {type.replace(/_/g, ' ')}
                             </p>
-                            {status === 'approved' && (
+                            {status === 'selected' && (
                               <svg className="w-4 h-4 text-emerald-400" viewBox="0 0 16 16" fill="none">
                                 <path d="M3 8l3.5 3.5L13 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                               </svg>
@@ -185,38 +179,28 @@ export default function VaultAssetsPage() {
                         )}
                       </div>
 
-                      {/* Asset actions */}
-                      {asset && (
-                        <div className="space-y-1.5">
-                          {(status === 'generated' || status === 'pending_review') && (
-                            <>
-                              <AssetActionButton label="Approve anh nay" variant="approve" />
-                              <AssetActionButton label="Tao lai (Regenerate)" variant="regenerate" />
-                              <AssetActionButton label="Thay bang anh thu cong" variant="replace" />
-                            </>
-                          )}
-                          {status === 'manually_uploaded' && (
-                            <>
-                              <AssetActionButton label="Approve anh nay" variant="approve" />
-                              <AssetActionButton label="Chon anh khac" variant="replace" />
-                            </>
-                          )}
-                          {status === 'approved' && (
-                            <>
-                              <p className="text-[10px] text-emerald-500">
-                                Duyet boi {asset.approved_by?.split('@')[0]}
-                              </p>
-                              <AssetActionButton label="Bo duyet" variant="unapprove" />
-                              <AssetActionButton label="Tao lai" variant="regenerate" />
-                            </>
-                          )}
-                          {status === 'not_generated' && (
-                            <p className="text-[10px] text-stone-600">
-                              Upload anh goc de tao anh chuan.
-                            </p>
-                          )}
-                        </div>
-                      )}
+                      {/* Asset actions — không dùng approve/unapprove */}
+                      <div className="space-y-1.5">
+                        {status === 'missing' && (
+                          <>
+                            <AssetActionButton label="Upload thủ công" variant="upload" />
+                            <AssetActionButton label="Tạo mock AI" variant="generate" />
+                          </>
+                        )}
+                        {(status === 'generated_mock' || status === 'uploaded') && (
+                          <>
+                            <AssetActionButton label="Dùng ảnh này" variant="select" />
+                            <AssetActionButton label="Tạo lại" variant="regenerate" />
+                            <AssetActionButton label="Thay bằng upload" variant="upload" />
+                          </>
+                        )}
+                        {status === 'selected' && (
+                          <>
+                            <AssetActionButton label="Thay ảnh" variant="upload" />
+                            <AssetActionButton label="Tạo lại" variant="regenerate" />
+                          </>
+                        )}
+                      </div>
 
                       {/* Meta */}
                       <p className="mt-2 text-[9px] text-stone-700 leading-relaxed">{meta.desc}</p>
@@ -237,13 +221,13 @@ function AssetActionButton({
   variant,
 }: {
   label: string;
-  variant: 'approve' | 'regenerate' | 'replace' | 'unapprove';
+  variant: 'select' | 'regenerate' | 'upload' | 'generate';
 }) {
   const styles = {
-    approve: 'border-emerald-800 text-emerald-400 hover:border-emerald-600',
+    select: 'border-emerald-800 text-emerald-400 hover:border-emerald-600',
     regenerate: 'border-stone-700 text-stone-400 hover:border-stone-500 hover:text-stone-200',
-    replace: 'border-stone-700 text-stone-500 hover:border-stone-500 hover:text-stone-300',
-    unapprove: 'border-stone-700 text-stone-500 hover:border-stone-500 hover:text-stone-300',
+    upload: 'border-stone-700 text-stone-500 hover:border-stone-500 hover:text-stone-300',
+    generate: 'border-amber-900 text-amber-500 hover:border-amber-700',
   };
   return (
     <button
